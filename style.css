@@ -28,7 +28,7 @@ Style · CSS
   --gray-200: #2a2a3e;
   --gray-400: #8888aa;
   --gray-600: #bbbbcc;
-  --gray-800: #eeeefff0;
+  --gray-800: #eeeefff6;
   --white: #ffffff;
   --black: #000000;
   --shadow: 0 2px 8px rgba(0,0,0,0.4);
@@ -287,6 +287,12 @@ body {
   font-weight: 600;
   color: var(--gray-200);
   margin-bottom: 6px;
+}
+
+#tx-detail {
+  min-height: 150px;   /* 初期状態で確保したい高さ（お好みで 120px〜200px 等に調整） */
+  resize: vertical;    /* PCなどでユーザーが上下に高さを変更できるようにする（不要なら none） */
+  box-sizing: border-box;
 }
 
 .form-inputd,
@@ -806,6 +812,7 @@ badge-category {
     color: var(--gray-100);
 }
  
+
 .recurring-item:last-child {
   border-bottom: none;
 }
@@ -1086,7 +1093,7 @@ badge-category {
 }
  
 .suggest-item:hover {
-  background: var(--gray-100);
+  background: var(--hover-overlay);
 }
  
 .suggest-item:last-child {
@@ -1094,7 +1101,7 @@ badge-category {
 }
  
 .suggest-item:active {
-  background: var(--gray-100);
+  background: var(--active-overlay);
 }
  
  
@@ -2132,4 +2139,88 @@ display: flex;
 .toggle-detail-btn,
 .nav-icon {
   color: var(--primary-text);
+}
+
+/* ==========================================
+   マスタ（購入先・カテゴリ）まわり
+   ========================================== */
+
+/* サジェスト内の別名表示（別名でヒットしたときだけ出る） */
+.suggest-alias {
+  margin-left: 8px;
+  opacity: 0.6;
+  font-size: 0.8em;
+}
+
+/* フォームの補足テキスト */
+.form-hint {
+  font-size: 11px;
+  color: var(--gray-400);
+  margin-top: 4px;
+}
+
+/* マスタ管理画面 */
+#masters-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#masters-tabs .btn {
+  flex: 1;
+}
+.masters-show-deleted {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--gray-200);
+  margin-bottom: 12px;
+}
+
+.master-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.master-main {
+  flex: 1;
+  min-width: 0;
+}
+.master-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--gray-100);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.master-keywords {
+  font-size: 11px;
+  color: var(--gray-200);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.master-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.master-count {
+  font-size: 12px;
+  color: var(--gray-200);
+  white-space: nowrap;
+}
+.master-item-deleted {
+  opacity: 0.55;
+}
+.master-deleted-badge {
+  background: var(--surface-muted);
+  color: var(--text);
 }

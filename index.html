@@ -556,6 +556,21 @@
       ＋ 口座を追加
     </button>
 
+    <!-- 口座一覧の並び替えコントロール（追加部分） -->
+    <div class="card-group-body" style="margin-top: 12px; margin-bottom: 12px;">
+      <div class="tmpl-tran-sort-order" style="display: flex; gap: 8px; align-items: center;">
+        <select class="home-tran-sort-key form-input" id="bank-sort-key" style="flex: 1;">
+          <option value="balance">残高</option>
+          <option value="shortage">不足額</option>
+          <option value="name">口座名</option>
+        </select>
+        <button class="btn btn-ghost home-tran-sort-order-btn" id="bank-sort-order-btn" title="昇順/降順切り替え" style="white-space: nowrap;">
+          <i class="ph-bold ph-sort-descending home-tran-sort-order-icon"></i> 
+          <span class="home-tran-sort-order-text">降順</span>
+        </button>
+      </div>
+    </div>
+
     <!-- データなし表示（初期状態は非表示） -->
     <div class="no-data card text-center" style="display:none">口座が登録されていません</div>
 
@@ -575,52 +590,45 @@
       </div>
       <div class="bank-header-right">
         <div class="bank-balance"></div>
-        <button class="btn btn-ghost btn-edit-bank">
+        <button class="btn btn-ghost btn-edit-bank" style="padding: 4px 8px;">
           <i class="ph-bold ph-pencil"></i> 編集
         </button>
       </div>
     </div>
 
-    <!-- 今月の定期支払いセクション（該当がある場合のみ表示） -->
+    <!-- 今月の定期支払いセクション -->
     <div class="recurring-section" style="display:none">
       <div class="section-label">今月の定期支払い</div>
       <div class="recurring-list"></div>
     </div>
 
     <!-- 今月のカード引き落とし予定セクション -->
-    <div class="card-billing-section">
+    <div class="card-billing-section" style="display:none">
       <div class="section-label">今月の引き落とし予定</div>
       <div class="card-billing-list"></div>
+    </div>
 
-      <!-- 金額サマリーエリア -->
+    <!-- 支払い・引き落としが一切ない場合の表示 -->
+    <div class="no-linked-cards" style="display:none; color: var(--gray-400); text-align: center; padding: 8px 0;">今月の支払い予定はありません</div>
+
+    <!-- 金額サマリーエリア -->
+    <div class="billing-summary-section" style="display:none">
       <div class="billing-summary">
-        <!-- 1. 支払予定合計（済・未にかかわらない総額） -->
         <div class="billing-total-row">
           <div class="billing-total-label">支払予定合計</div>
           <div class="total-billing-amount"></div>
         </div>
-
-        <!-- 2. 内訳（未引き落とし分 / 処理済み分） -->
         <div class="billing-breakdown">
           <span>未引き落とし分: <strong class="unprocessed-billing-amount">¥0</strong></span>
           <span>処理済み分: <strong class="processed-billing-amount">¥0</strong></span>
         </div>
       </div>
 
-      <!-- 残高判定ボックス（今後の未引き落とし分に対する判定） -->
       <div class="status-box">
         <div class="status-label"></div>
         <div class="status-amount"></div>
       </div>
-
-      <!-- 確定レコード作成ボタン -->
-      <button class="btn btn-primary btn-full btn-create-record" style="display:none">
-        <i class="ph-bold ph-check-circle"></i> 引き落とし確定レコードを作成
-      </button>
     </div>
-
-    <!-- 紐付きカードがない場合表示 -->
-    <div class="no-linked-cards" style="display:none">紐付きカードなし</div>
   </div>
 </template>
 
@@ -635,10 +643,8 @@
       </div>
       <div class="rec-meta"></div>
     </div>
-    <!-- 右側エリア：相対配置にして右端に固定枠を確保 -->
     <div class="recurring-right-area">
       <div class="rec-amount"></div>
-      <!-- ボタンは絶対配置で右端に固定（非表示でも金額の位置に影響しない） -->
       <button class="btn btn-ghost btn-process" style="display:none;">処理</button>
     </div>
   </div>
@@ -654,10 +660,8 @@
       </div>
       <div class="billing-date-text"></div>
     </div>
-    <!-- 右側エリア：相対配置にして右端に固定枠を確保 -->
     <div class="bank-card-item-right">
       <div class="billing-amount"></div>
-      <!-- ボタンは絶対配置で右端に固定（非表示でも金額の位置に影響しない） -->
       <button class="btn btn-ghost btn-process-card" style="display:none">処理</button>
     </div>
   </div>
@@ -1024,6 +1028,90 @@
       <div class="modal-actions">
         <button id="btn-cancel" class="btn btn-ghost" >キャンセル</button>
         <button id="btn-save-modal" class="btn btn-primary btn-save">保存</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- マスタ管理画面の土台 -->
+<template id="tmpl-masters">
+  <div>
+    <h2 class="page-title page-title-tight">マスタ管理</h2>
+    <p class="page-desc">購入先・カテゴリの名前と、検索用の別名（読み・略称・類語）を管理します</p>
+
+    <!-- 購入先 / カテゴリ の切り替え -->
+    <div id="masters-tabs">
+      <button id="btn-masters-shops" class="btn btn-primary">購入先</button>
+      <button id="btn-masters-categories" class="btn btn-ghost">カテゴリ</button>
+    </div>
+
+    <button id="btn-add-master" class="btn btn-primary btn-full btn-add-item">＋ 追加</button>
+
+    <!-- 名前・別名で絞り込み -->
+    <div class="form-group">
+      <input class="form-input" id="masters-filter" type="text" placeholder="名前・別名で絞り込み" autocomplete="off">
+    </div>
+    <label class="masters-show-deleted">
+      <input type="checkbox" id="masters-show-deleted"> 削除済みも表示
+    </label>
+
+    <!-- データなし表示（JSで表示/非表示を切り替え） -->
+    <div class="no-data card text-center" style="display:none">登録されていません</div>
+
+    <!-- マスタリスト挿入用 -->
+    <div class="master-list-container"></div>
+  </div>
+</template>
+
+<!-- マスタ1件分のパーツ -->
+<template id="tmpl-master-item">
+  <div class="card master-item">
+    <div class="master-main">
+      <div class="master-name"></div>
+      <div class="master-keywords"></div>
+    </div>
+    <div class="master-side">
+      <span class="badge master-deleted-badge" style="display:none">削除済み</span>
+      <span class="master-count"></span>
+    </div>
+  </div>
+</template>
+
+<!-- マスタ追加・編集モーダルのテンプレート -->
+<template id="tmpl-master-modal">
+  <div class="modal-overlay">
+    <div class="modal">
+      <div class="modal-title"></div>
+
+      <div class="form-group">
+        <label class="form-label">名前 *</label>
+        <input class="form-input" id="master-name" autocomplete="off" placeholder="例：セブン-イレブン">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">別名・読み（スペース区切り）</label>
+        <input class="form-input" id="master-keywords" autocomplete="off" placeholder="例：せぶん セブン コンビニ">
+        <div class="form-hint">読み方・略称・類語を入れると、検索や入力候補にヒットします</div>
+      </div>
+
+      <!-- 編集時のみ表示（統合先が他にある場合） -->
+      <div class="form-group master-merge-group" style="display:none">
+        <label class="form-label">他のマスタに統合（表記ゆれの整理）</label>
+        <select class="form-input" id="master-merge">
+          <option value="">統合しない</option>
+        </select>
+        <div class="form-hint">統合すると、利用データがすべて統合先に移り、この名前は統合先の別名になります</div>
+      </div>
+
+      <!-- 編集時のみ表示する削除チェックボックス -->
+      <div class="delete-check" style="display:none">
+        <input type="checkbox" id="master-delete">
+        <label for="master-delete" class="master-delete-label"></label>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-cancel" class="btn btn-ghost">キャンセル</button>
+        <button id="btn-save-master" class="btn btn-primary btn-save">保存</button>
       </div>
     </div>
   </div>

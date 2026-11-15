@@ -9,6 +9,158 @@ let bankAccounts = [];
 let recurringPayments = [];
 let recurringLogs = [];
 let cardBillingLogs = [];
+let shops = [];       // [{ id, name, keywords, sort_order, is_deleted }, ...] ※論理削除済みも含む
+let categories = [];
+
+// id → マスタ の引き当て用(loadData のたびに作り直す)
+let shopById = new Map();
+let categoryById = new Map();
+
+function rebuildMasterMaps() {
+  shopById = new Map(shops.map((s) => [s.id, s]));
+  categoryById = new Map(categories.map((c) => [c.id, c]));
+}
+
+// 取引から表示名を取り出す共通関数(論理削除済みのマスタも名前を引ける)
+const getShopName = (tx) => shopById.get(tx.shop_id)?.name ?? '';
+const getCategoryName = (tx) => categoryById.get(tx.category_id)?.name ?? '';
+
+// ==================== マスタ共通ヘルパー(検索・サジェスト・登録) ====================
+
+// ユーザーが編集できる文字列を innerHTML に入れるので、必ずエスケープする
+const escapeHtml = (str) =>
+  String(str ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+
+// 比較用に正規化: 全角/半角・大文字/小文字・ひらがな/カタカナの違いを吸収
+const normalize = (str) =>
+  (str ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+// 入力をスペース(全角含む)で分割。すべての語を含むものにヒット(AND 検索)
+const toTokens = (query) => normalize(query).split(/\s+/).filter(Boolean);
+
+// マスタ1件が入力にヒットするか。viaKeyword = 表示名ではなく別名でヒットしたか
+const matchMaster = (master, query) => {
+  const tokens = toTokens(query);
+  if (tokens.length === 0) return { hit: true, viaKeyword: false };
+
+  const nameN = normalize(master.name);
+  if (tokens.every((t) => nameN.includes(t))) return { hit: true, viaKeyword: false };
+
+  const hayN = normalize(`${master.name} ${master.keywords ?? ''}`);
+  if (tokens.every((t) => hayN.includes(t))) return { hit: true, viaKeyword: true };
+
+  return { hit: false, viaKeyword: false };
+};
+
+// 入力にヒットするマスタの id 一覧(取引の絞り込み用)
+const matchingIds = (masters, query, { includeDeleted = false } = {}) =>
+  new Set(
+    masters
+      .filter((m) => (includeDeleted || !m.is_deleted) && matchMaster(m, query).hit)
+      .map((m) => m.id)
+  );
+
+// サジェスト共通セットアップ(購入先・カテゴリ、検索画面・登録モーダルで共用)
+function setupSuggest({ input, box, getMasters, onInput, onSelect }) {
+  if (!input || !box) return;
+
+  const hide = () => {
+    box.classList.remove('show');
+    box.innerHTML = '';
+  };
+
+  const render = (value) => {
+    const list = getMasters()
+      .filter((m) => !m.is_deleted)
+      .map((m) => ({ m, r: matchMaster(m, value) }))
+      .filter((x) => x.r.hit)
+      .slice(0, 30);
+
+    if (list.length === 0) {
+      hide();
+      return;
+    }
+
+    box.innerHTML = list
+      .map(({ m, r }) => {
+        const alias = r.viaKeyword && m.keywords
+          ? `<small class="suggest-alias">${escapeHtml(m.keywords)}</small>`
+          : '';
+        return `<div class="suggest-item" data-id="${escapeHtml(m.id)}">${escapeHtml(m.name)}${alias}</div>`;
+      })
+      .join('');
+    box.classList.add('show');
+  };
+
+  const handleSelect = (e) => {
+    const item = e.target.closest('.suggest-item');
+    if (!item) return;
+    e.preventDefault();
+    const master = getMasters().find((m) => m.id === item.dataset.id);
+    if (!master) return;
+    box.classList.remove('show');
+    if (onSelect) onSelect(master);
+  };
+  box.addEventListener('mousedown', handleSelect);
+  box.addEventListener('click', handleSelect);
+
+  input.addEventListener('input', (e) => {
+    if (onInput) onInput(e.target.value);
+    render(e.target.value);
+  });
+  input.addEventListener('focus', () => render(input.value));
+  input.addEventListener('blur', () => setTimeout(() => box.classList.remove('show'), 200));
+}
+
+// 入力された名前に対応するマスタを探す(表示名の完全一致 → 別名の完全一致)
+function findMasterByName(masters, name) {
+  const n = normalize(name).trim();
+  if (!n) return null;
+  const active = masters.filter((m) => !m.is_deleted);
+  return (
+    active.find((m) => normalize(m.name).trim() === n) ||
+    active.find((m) => normalize(m.keywords).split(/[\s,、，]+/).includes(n)) ||
+    null
+  );
+}
+
+// 名前からマスタの id を返す。無ければその場でマスタを新規作成する
+async function resolveMasterId(table, masters, name, currentId = null) {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed) return null;
+
+  // 編集中の取引が元々持っているマスタと同じ名前なら、そのマスタを使い続ける
+  // (削除済みのマスタでも、勝手に新規作成しない)
+  if (currentId) {
+    const cur = masters.find((m) => m.id === currentId);
+    if (cur && normalize(cur.name).trim() === normalize(trimmed).trim()) return cur.id;
+  }
+
+  const found = findMasterByName(masters, trimmed);
+  if (found) return found.id;
+
+  const cols = 'id, name, keywords, sort_order, is_deleted';
+  let { data, error } = await window._db
+    .from(table).insert({ name: trimmed }).select(cols).single();
+
+  // 他の端末で同名が先に作られていた場合(重複防止のユニーク制約)は、既存を取得して使う
+  if (error && error.code === '23505') {
+    ({ data, error } = await window._db
+      .from(table).select(cols).eq('name', trimmed).eq('is_deleted', false).single());
+  }
+  if (error) throw error;
+
+  masters.push(data);
+  rebuildMasterMaps();
+  return data.id;
+}
+
+
 
 // ==================== ナビ設定 ====================
 const ALL_NAV_ITEMS = [
@@ -30,6 +182,7 @@ const ALL_DRAWER_ITEMS = [
   { id: 'bookmarks', label: 'ブックマーク', icon: 'ph-bookmark' },
   { id: 'banks', label: '口座管理', icon: 'ph-bank' },
   { id: 'cards', label: 'カード管理', icon: 'ph-credit-card' },
+  { id: 'masters', label: 'マスタ管理', icon: 'ph-tag' },
   { id: 'recurring', label: '定期支払い', icon: 'ph-arrows-clockwise' },
   { id: 'deleted', label: '削除済み一覧', icon: 'ph-trash' },
 ];
@@ -103,6 +256,8 @@ async function withSaveGuard(btnEl, asyncFn) {
 }
 
 
+
+
 // トースト通知を表示する関数
 function showToast(message, type = 'success', callback = null) {
   // ✅【追加】既存のトースト通知があれば削除
@@ -148,7 +303,19 @@ function showToast(message, type = 'success', callback = null) {
 function loadNavSettings() {
   try {
     const saved = localStorage.getItem('nav-settings');
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      parsed.bottomNav = parsed.bottomNav || [];
+      parsed.drawerNav = parsed.drawerNav || [];
+      // 新しく追加された項目が、保存済みの設定に無ければ末尾に足す
+      ALL_NAV_ITEMS.forEach(i => {
+        if (!parsed.bottomNav.some(n => n.id === i.id)) parsed.bottomNav.push({ id: i.id, visible: true });
+      });
+      ALL_DRAWER_ITEMS.forEach(i => {
+        if (!parsed.drawerNav.some(n => n.id === i.id)) parsed.drawerNav.push({ id: i.id });
+      });
+      return parsed;
+    }
   } catch (e) {}
   return {
     bottomNav: ALL_NAV_ITEMS.map(i => ({ id: i.id, visible: true })),
@@ -321,50 +488,74 @@ function registerServiceWorker() {
 // ==================== データロード ====================
 async function loadData() {
   try {
-    // データベースからカード・取引・口座・定期支払い・定期支払いログを取得
+    // カード
     const { data: cardsData, error: cardsError } = await window._db
       .from('cards').select('*').eq('is_deleted', false).order('created_at');
     if (cardsError) throw cardsError;
-// 取引データ取得・格納・ソート
+
+    // 取引
     const { data: transData, error: transError } = await window._db
       .from('transactions').select('*').eq('is_deleted', false).order('used_date');
     if (transError) throw transError;
-// 口座データ取得・格納・ソート
+
+    // 口座
     const { data: bankData, error: bankError } = await window._db
       .from('bank_accounts').select('*').eq('is_deleted', false).order('created_at');
     if (bankError) throw bankError;
-  // データをグローバル変数に格納
-    cards = cardsData || [];
-    transactions = transData || [];
-    bankAccounts = bankData || [];
-// 定期支払いデータ取得・格納・ソート
+
+    // 定期支払い
     const { data: recurringData, error: recurringError } = await window._db
       .from('recurring_payments').select('*').eq('is_deleted', false).order('billing_day');
     if (recurringError) throw recurringError;
-// 定期支払いログデータ取得・格納・ソート
+
+    // 定期支払いログ
     const { data: logsData, error: logsError } = await window._db
       .from('recurring_payment_logs').select('*').order('processed_at', { ascending: false });
     if (logsError) throw logsError;
 
-    // ↓ カード引き落としログの取得を追加
+    // カード引き落としログ(取得できなくてもアプリは動かす)
     const { data: cLogs, error: cLogsError } = await window._db
-      .from('card_billing_logs')
-      .select('*');
-    // エラーがなければカード引き落としログを格納、エラーがあれば空配列にする
-    if (!cLogsError && cLogs) {
-      cardBillingLogs = cLogs;
-    } else {
-      cardBillingLogs = [];
-    }
-// 取得したデータをグローバル変数に格納
+      .from('card_billing_logs').select('*');
+
+    // ↓ 追加: 購入先マスタ(削除済みも含めて取得)
+    const { data: shopsData, error: shopsError } = await window._db
+      .from('shops')
+      .select('id, name, keywords, sort_order, is_deleted')
+      .order('sort_order')
+      .order('name');
+    if (shopsError) throw shopsError;
+
+    // ↓ 追加: カテゴリマスタ(削除済みも含めて取得)
+    const { data: catsData, error: catsError } = await window._db
+      .from('categories')
+      .select('id, name, keywords, sort_order, is_deleted')
+      .order('sort_order')
+      .order('name');
+    if (catsError) throw catsError;
+
+    // グローバル変数に格納
+    cards = cardsData || [];
+    transactions = transData || [];
+    bankAccounts = bankData || [];
     recurringPayments = recurringData || [];
     recurringLogs = logsData || [];
-    //エラーハンドリング
+    cardBillingLogs = (!cLogsError && cLogs) ? cLogs : [];
+    shops = shopsData || [];
+    categories = catsData || [];
+    rebuildMasterMaps();
+
   } catch (e) {
     showToast('⚠️ データの読み込みに失敗しました', 'warning');
     console.error(e);
     cards = [];
     transactions = [];
+    bankAccounts = [];
+    recurringPayments = [];
+    recurringLogs = [];
+    cardBillingLogs = [];
+    shops = [];
+    categories = [];
+    rebuildMasterMaps();
   }
 }
 
@@ -382,6 +573,7 @@ function renderPage() {
   else if (currentPage === 'recurring') content = renderRecurring();
   else if (currentPage === 'bookmarks') content = renderBookmarks();
   else if (currentPage === 'search') content = renderSearch();
+  else if (currentPage === 'masters') content = renderMasters();
   else if (currentPage === 'category-detail') content = renderCategoryDetail();
   else if (currentPage === 'deleted') content = renderDeleted();
   else if (currentPage === 'settings') content = renderNavSettings();
@@ -520,7 +712,7 @@ function renderApp() {
       });
   }
 // 4. FAB（＋ボタン）の表示制御
-  if (currentPage !== 'cards' && fabContainer) {
+  if (currentPage !== 'cards' && currentPage !== 'masters' && fabContainer) {
     const fabClone = fabTmpl.content.cloneNode(true);
     
     // FABボタンを取得して、安全にクリックイベントをアタッチ
@@ -727,7 +919,7 @@ function renderHome() {
   // カテゴリマップの作成
   const categoryMap = {};
   targetTx.forEach(tx => {
-    const key = tx.category || '未分類';
+    const key = getCategoryName(tx) || '未分類';
     if (!categoryMap[key]) categoryMap[key] = 0;
     categoryMap[key] += tx.amount;
   });
@@ -1016,8 +1208,8 @@ const accountRecurring = targetRecurring.filter(rp => {
                 valB = b.amount;
                 break;
               case 'shop':
-                valA = a.shop || '';
-                valB = b.shop || '';
+                valA = getShopName(a);
+                valB = getShopName(b);
                 if (currentState.order === 'asc') return valA.localeCompare(valB, 'ja');
                 return valB.localeCompare(valA, 'ja');
               default:
@@ -1039,7 +1231,7 @@ const accountRecurring = targetRecurring.filter(rp => {
             itemEl.addEventListener('click', () => {
               openEditTransaction(tx.id);
             });
-            txClone.querySelector('.shop-name').textContent = tx.shop || '（購入先未設定）';
+            txClone.querySelector('.shop-name').textContent = getShopName(tx) || '（購入先未設定）';
 
             const badge = txClone.querySelector('.badge');
             badge.className = `badge ${tx.is_confirmed ? 'badge-confirmed' : 'badge-reserved'}`;
@@ -1047,10 +1239,10 @@ const accountRecurring = targetRecurring.filter(rp => {
               
             // カテゴリバッジ
             const categoryBadge = txClone.querySelector('.badge-category');
-            const catKey = tx.category || '未分類';
+            const catKey = getCategoryName(tx) || '未分類';
             
-            if (tx.category) {
-              categoryBadge.textContent = tx.category;
+            if (getCategoryName(tx)) {
+              categoryBadge.textContent = getCategoryName(tx);
               categoryBadge.style.display = 'inline-block';
               categoryBadge.style.fontSize = '10px';
               categoryBadge.style.padding = '2px 6px';
@@ -1273,7 +1465,7 @@ function renderCategoryChart(targetTx) {
   // === 1. 集計・ソート処理（元のロジックと100%同じ） ===
   const categoryMap = {};
   targetTx.forEach(tx => {
-    const key = tx.category || '未分類';
+    const key = getCategoryName(tx) || '未分類';
     if (!categoryMap[key]) categoryMap[key] = 0;
     categoryMap[key] += tx.amount;
   });
@@ -1445,7 +1637,7 @@ function renderCategoryDetail() {
     const card = cards.find(c => c.id === tx.card_id);
     if (!card) return false;
     const billing = calcBillingDate(tx.used_date, card.closing_day, card.billing_day);
-    const txCategory = tx.category || '未分類';
+    const txCategory = getCategoryName(tx) || '未分類';
     return isSameMonth(billing, month) && txCategory === category;
   });
 
@@ -1496,7 +1688,7 @@ function renderCategoryDetail() {
       });
 
       // 購入先
-      txClone.querySelector('.shop-name').textContent = tx.shop || '（購入先未設定）';
+      txClone.querySelector('.shop-name').textContent = getShopName(tx) || '（購入先未設定）';
 
       // 確定/未確定バッジ
       const badge = txClone.querySelector('.badge');
@@ -1779,10 +1971,10 @@ function renderReserved() {
         openEditTransaction(tx.id);
       });
 
-      itemClone.querySelector('.shop').textContent = tx.shop || '（購入先未設定）';
+      itemClone.querySelector('.shop').textContent = getShopName(tx) || '（購入先未設定）';
       
       const cardName = card ? card.name : '';
-      const categoryName = tx.category || '';
+      const categoryName = getCategoryName(tx);
       itemClone.querySelector('.date-card-category').textContent = `${formatDate(tx.used_date)} ${cardName} ${categoryName}`;
       itemClone.querySelector('.transaction-amount').textContent = formatAmount(tx.amount);
 
@@ -1912,15 +2104,15 @@ function renderRecurring() {
       const badgeContainer = itemClone.querySelector('.badge-status-container');
       if (!r.is_active) {
         badgeContainer.appendChild(
-          createBadge('オフ中', 'var(--gray-200)', 'var(--gray-400)')
+          createBadge('オフ中', 'var(--gray-800)', 'var(--gray-400)')
         );
       } else if (isDue && processed) {
         badgeContainer.appendChild(
-          createBadge('今月処理済', '#1a2d1a', 'var(--success)')
+          createBadge('今月処理済', 'var(--white)', 'var(--success)')
         );
       } else if (isDue && !processed) {
         badgeContainer.appendChild(
-          createBadge('今月未処理', '#2d1a1a', 'var(--danger)')
+          createBadge('今月未処理', 'var(--white)', 'var(--danger)')
         );
       }
 
@@ -2068,6 +2260,12 @@ async function saveRecurring(id) {
 
 
 
+
+// ソート状態を保持する変数（デフォルト：不足額順・降順）
+let bankSortKey = 'shortage';
+let bankSortOrder = 'desc'; // 'asc' または 'desc'
+
+// 口座画面描写
 function renderBanks() {
   const today = new Date();
   const currentYear = today.getFullYear();
@@ -2084,6 +2282,36 @@ function renderBanks() {
     });
   }
 
+  // --- ソートUIのイベント設定 ---
+  const sortSelect = clone.querySelector('#bank-sort-key');
+  const sortOrderBtn = clone.querySelector('#bank-sort-order-btn');
+  const sortOrderIcon = clone.querySelector('.home-tran-sort-order-icon');
+  const sortOrderText = clone.querySelector('.home-tran-sort-order-text');
+
+ if (sortSelect) {
+    sortSelect.value = bankSortKey;
+    sortSelect.addEventListener('change', (e) => {
+      bankSortKey = e.target.value;
+      renderApp(); // ← アプリ全体を再描画する正しい関数に変更
+    });
+  }
+
+  if (sortOrderBtn) {
+    // アイコンとテキストの初期同期
+    if (bankSortOrder === 'asc') {
+      if (sortOrderIcon) sortOrderIcon.className = 'ph-bold ph-sort-ascending home-tran-sort-order-icon';
+      if (sortOrderText) sortOrderText.textContent = '昇順';
+    } else {
+      if (sortOrderIcon) sortOrderIcon.className = 'ph-bold ph-sort-descending home-tran-sort-order-icon';
+      if (sortOrderText) sortOrderText.textContent = '降順';
+    }
+
+    sortOrderBtn.addEventListener('click', () => {
+      bankSortOrder = bankSortOrder === 'asc' ? 'desc' : 'asc';
+      renderApp(); // ← ここも同様に renderApp() に変更
+    });
+  }
+
   if (bankAccounts.length === 0) {
     const noDataEl = clone.querySelector('.no-data');
     if (noDataEl) noDataEl.style.display = 'block';
@@ -2093,7 +2321,95 @@ function renderBanks() {
     const tmplRecItem = document.getElementById('tmpl-bank-recurring-item');
     const tmplCardItem = document.getElementById('tmpl-bank-card-item');
 
-    bankAccounts.forEach(bank => {
+    // 事前に各口座の未処理金額などを計算し、ソート用データを作成
+    const enrichedBanks = bankAccounts.map(bank => {
+      // 1. カード計算
+      const linkedCards = cards.filter(c => c.bank_account_id === bank.id);
+      let totalUnprocessed = 0;
+      let totalProcessed = 0;
+
+      const cardBillingData = linkedCards.map(card => {
+        const cardTx = transactions.filter(tx => {
+          if (tx.card_id !== card.id) return false;
+          const billing = calcBillingDate(tx.used_date, card.closing_day, card.billing_day);
+          return isSameMonth(billing, today);
+        });
+        const amount = cardTx.reduce((sum, tx) => sum + tx.amount, 0);
+        const billingLastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+        const billingDay = Math.min(card.billing_day, billingLastDay);
+        return { card, amount, billingDay };
+      });
+
+      cardBillingData.forEach(({ card, amount }) => {
+        if (isCardBillingProcessed(card.id, currentYear, currentMonth)) {
+          totalProcessed += amount;
+        } else {
+          totalUnprocessed += amount;
+        }
+      });
+
+      // 2. 定期支払い計算
+      const linkedRecurring = recurringPayments.filter(r => r.bank_account_id === bank.id);
+      const dueRecurring = linkedRecurring.filter(r => isRecurringDueThisMonth(r, today));
+
+      dueRecurring.forEach(r => {
+        if (r.is_active) {
+          if (isRecurringProcessed(r.id, currentYear, currentMonth)) {
+            totalProcessed += r.amount;
+          } else {
+            totalUnprocessed += r.amount;
+          }
+        }
+      });
+
+      const hasAnyPayment = (cardBillingData.length > 0) || (dueRecurring.length > 0);
+      const remaining = bank.balance - totalUnprocessed;
+      const isShort = remaining < 0;
+      const shortageAmount = isShort ? Math.abs(remaining) : 0; // 不足額
+
+      return {
+        bank,
+        totalUnprocessed,
+        totalProcessed,
+        cardBillingData,
+        dueRecurring,
+        hasAnyPayment,
+        remaining,
+        shortageAmount
+      };
+    });
+
+    // --- 並び替えロジックの適用 ---
+    enrichedBanks.sort((a, b) => {
+      const multiplier = bankSortOrder === 'asc' ? 1 : -1;
+
+      if (bankSortKey === 'balance') {
+        // 残高順
+        return (a.bank.balance - b.bank.balance) * multiplier;
+      } 
+      else if (bankSortKey === 'name') {
+        // 口座名順 (localeCompare)
+        return a.bank.name.localeCompare(b.bank.name, 'ja') * multiplier;
+      } 
+      else {
+        // 不足額順：カードや定期支払いの紐づきがないものは後ろに回し、残高の昇順/降順に合わせる
+        if (a.hasAnyPayment !== b.hasAnyPayment) {
+          return a.hasAnyPayment ? -1 : 1; // 支払い予定があるものを手前に
+        }
+        if (!a.hasAnyPayment && !b.hasAnyPayment) {
+          // 両方とも紐づきがない場合は、残高の昇順・降順に準じる
+          return (a.bank.balance - b.bank.balance) * multiplier;
+        }
+        // 両方とも紐づきがある場合は不足額の多い順（基本は降順ベース、指定に合わせる）
+        if (a.shortageAmount !== b.shortageAmount) {
+          return (b.shortageAmount - a.shortageAmount) * (bankSortOrder === 'asc' ? -1 : 1);
+        }
+        return 0;
+      }
+    });
+
+    // ソートされた順序で描画
+    enrichedBanks.forEach(({ bank, totalUnprocessed, totalProcessed, cardBillingData, dueRecurring, hasAnyPayment, remaining }) => {
       const cardClone = tmplCard.content.cloneNode(true);
 
       const bankNameEl = cardClone.querySelector('.bank-name');
@@ -2102,7 +2418,7 @@ function renderBanks() {
       const bankBalanceEl = cardClone.querySelector('.bank-balance');
       if (bankBalanceEl) bankBalanceEl.textContent = formatAmount(bank.balance);
 
-      // 編集ボタンのイベントリスナー
+      // 編集ボタン
       const editBtn = cardClone.querySelector('.btn-edit-bank');
       if (editBtn) {
         editBtn.addEventListener('click', (e) => {
@@ -2112,111 +2428,61 @@ function renderBanks() {
         });
       }
 
-      let totalUnprocessed = 0;
-      let totalProcessed = 0;
-
-      // 1. 口座に紐付いたカードの計算・表示処理
-      const linkedCards = cards.filter(c => c.bank_account_id === bank.id);
-      
-      // 引き落とし日昇順・金額降順でソート
-      const cardBillingData = linkedCards.map(card => {
-        const cardTx = transactions.filter(tx => {
-          if (tx.card_id !== card.id) return false;
-          const billing = calcBillingDate(tx.used_date, card.closing_day, card.billing_day);
-          return isSameMonth(billing, today);
-        });
-        const amount = cardTx.reduce((sum, tx) => sum + tx.amount, 0);
-
-        const billingLastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-        const billingDay = Math.min(card.billing_day, billingLastDay);
-
-        return { card, amount, billingDay };
-      }).sort((a, b) => {
-        if (a.billingDay !== b.billingDay) {
-          return a.billingDay - b.billingDay;
-        }
-        return b.amount - a.amount;
-      });
-
+      // 1. カード引き落としの描画
       const cardBillingSection = cardClone.querySelector('.card-billing-section');
-      const noLinkedCards = cardClone.querySelector('.no-linked-cards');
-
       if (cardBillingData.length > 0) {
         if (cardBillingSection) cardBillingSection.style.display = 'block';
-        
         const cardBillingList = cardClone.querySelector('.card-billing-list');
         if (cardBillingList) {
-          cardBillingData.forEach(({ card, amount, billingDay }) => {
-            const cardItemClone = tmplCardItem.content.cloneNode(true);
-            const isProcessed = isCardBillingProcessed(card.id, currentYear, currentMonth);
+          cardBillingData.sort((x, y) => x.billingDay !== y.billingDay ? x.billingDay - y.billingDay : y.amount - x.amount)
+            .forEach(({ card, amount, billingDay }) => {
+              const cardItemClone = tmplCardItem.content.cloneNode(true);
+              const isProcessed = isCardBillingProcessed(card.id, currentYear, currentMonth);
+              const dateStr = `${currentMonth}/${String(billingDay).padStart(2, '0')}`;
 
-            if (isProcessed) {
-              totalProcessed += amount;
-            } else {
-              totalUnprocessed += amount;
-            }
+              const cardNameEl = cardItemClone.querySelector('.card-name');
+              if (cardNameEl) cardNameEl.textContent = card.name;
 
-            // 修正: すでに引数で渡されている billingDay を利用する
-            const dateStr = `${currentMonth}/${String(billingDay).padStart(2, '0')}`;
+              const billingDateEl = cardItemClone.querySelector('.billing-date-text');
+              if (billingDateEl) billingDateEl.textContent = `${dateStr}引き落とし`;
 
-            const cardNameEl = cardItemClone.querySelector('.card-name');
-            if (cardNameEl) cardNameEl.textContent = card.name;
-
-            const billingDateEl = cardItemClone.querySelector('.billing-date-text');
-            if (billingDateEl) billingDateEl.textContent = `${dateStr}引き落とし`;
-
-            const amountEl = cardItemClone.querySelector('.billing-amount');
-            if (amountEl) {
-              amountEl.textContent = formatAmount(amount);
-amountEl.style.color = isProcessed ? 'var(--gray-400)' : 'var(--text)';
-            }
-
-            const badgeProcessed = cardItemClone.querySelector('.badge-card-processed');
-            const btnProcess = cardItemClone.querySelector('.btn-process-card');
-
-            if (isProcessed) {
-              if (badgeProcessed) badgeProcessed.style.display = 'inline';
-              if (btnProcess) btnProcess.style.display = 'none';
-            } else {
-              if (badgeProcessed) badgeProcessed.style.display = 'none';
-              if (btnProcess && amount > 0) {
-                btnProcess.style.display = 'inline-block';
-                btnProcess.addEventListener('click', () => {
-                  processCardBilling(card.id, amount, currentYear, currentMonth);
-                });
-              } else if (btnProcess) {
-                btnProcess.style.display = 'none';
+              const amountEl = cardItemClone.querySelector('.billing-amount');
+              if (amountEl) {
+                amountEl.textContent = formatAmount(amount);
+                amountEl.style.color = isProcessed ? 'var(--gray-400)' : 'var(--text)';
               }
-            }
 
-            cardBillingList.appendChild(cardItemClone);
-          });
+              const badgeProcessed = cardItemClone.querySelector('.badge-card-processed');
+              const btnProcess = cardItemClone.querySelector('.btn-process-card');
+
+              if (isProcessed) {
+                if (badgeProcessed) badgeProcessed.style.display = 'inline';
+                if (btnProcess) btnProcess.style.display = 'none';
+              } else {
+                if (badgeProcessed) badgeProcessed.style.display = 'none';
+                if (btnProcess && amount > 0) {
+                  btnProcess.style.display = 'inline-block';
+                  btnProcess.addEventListener('click', () => {
+                    processCardBilling(card.id, amount, currentYear, currentMonth);
+                  });
+                } else if (btnProcess) {
+                  btnProcess.style.display = 'none';
+                }
+              }
+              cardBillingList.appendChild(cardItemClone);
+            });
         }
-      } else {
-        if (cardBillingSection) cardBillingSection.style.display = 'none';
-        if (noLinkedCards) noLinkedCards.style.display = 'block';
       }
 
-      // 2. 定期支払いの計算・表示処理
-      const linkedRecurring = recurringPayments.filter(r => r.bank_account_id === bank.id);
-      const dueRecurring = linkedRecurring.filter(r => isRecurringDueThisMonth(r, today));
-
+      // 2. 定期支払いの描画
+      const recurringSection = cardClone.querySelector('.recurring-section');
       if (dueRecurring.length > 0) {
-        const recurringSection = cardClone.querySelector('.recurring-section');
         const recurringList = cardClone.querySelector('.recurring-list');
         if (recurringSection) recurringSection.style.display = 'block';
 
         dueRecurring.forEach(r => {
           const recClone = tmplRecItem.content.cloneNode(true);
           const isProcessed = isRecurringProcessed(r.id, currentYear, currentMonth);
-
-          if (r.is_active) {
-            if (isProcessed) {
-              totalProcessed += r.amount;
-            } else {
-              totalUnprocessed += r.amount;
-            }
-          }
 
           const recNameEl = recClone.querySelector('.rec-name');
           if (recNameEl) recNameEl.textContent = r.name;
@@ -2247,41 +2513,49 @@ amountEl.style.color = isProcessed ? 'var(--gray-400)' : 'var(--text)';
               btnProcess.style.display = 'none';
             }
           }
-
           if (recurringList) recurringList.appendChild(recClone);
         });
       }
 
-      // 3. 今月サマリー ＆ 残高判定のセット
-      const grandTotal = totalUnprocessed + totalProcessed;
+      // 3. サマリーと残高充足判定のセット
+      const noLinkedCards = cardClone.querySelector('.no-linked-cards');
+      const summarySection = cardClone.querySelector('.billing-summary-section');
 
-      const elTotalBilling = cardClone.querySelector('.total-billing-amount');
-      if (elTotalBilling) elTotalBilling.textContent = formatAmount(grandTotal);
+      if (hasAnyPayment) {
+        if (noLinkedCards) noLinkedCards.style.display = 'none';
+        if (summarySection) summarySection.style.display = 'block';
 
-      const elUnprocessedTotal = cardClone.querySelector('.unprocessed-billing-amount');
-      const elProcessedTotal = cardClone.querySelector('.processed-billing-amount');
-      if (elUnprocessedTotal) elUnprocessedTotal.textContent = formatAmount(totalUnprocessed);
-      if (elProcessedTotal) elProcessedTotal.textContent = formatAmount(totalProcessed);
+        const grandTotal = totalUnprocessed + totalProcessed;
+        const elTotalBilling = cardClone.querySelector('.total-billing-amount');
+        if (elTotalBilling) elTotalBilling.textContent = formatAmount(grandTotal);
 
-      const remaining = bank.balance - totalUnprocessed;
-      const isShort = remaining < 0;
+        const elUnprocessedTotal = cardClone.querySelector('.unprocessed-billing-amount');
+        const elProcessedTotal = cardClone.querySelector('.processed-billing-amount');
+        if (elUnprocessedTotal) elUnprocessedTotal.textContent = formatAmount(totalUnprocessed);
+        if (elProcessedTotal) elProcessedTotal.textContent = formatAmount(totalProcessed);
 
-      const statusBox = cardClone.querySelector('.status-box');
-      const statusLabel = cardClone.querySelector('.status-label');
-      const statusAmount = cardClone.querySelector('.status-amount');
+        const isShort = remaining < 0;
+        const statusBox = cardClone.querySelector('.status-box');
+        const statusLabel = cardClone.querySelector('.status-label');
+        const statusAmount = cardClone.querySelector('.status-amount');
 
-      if (statusBox) {
-        statusBox.style.background = isShort ? '#2d1a1a' : '#1a2d1a';
-        
-        if (statusLabel) {
-          statusLabel.textContent = isShort ? '⚠️ 残高不足' : '✅ 残高充足';
-          statusLabel.style.color = isShort ? 'var(--danger)' : 'var(--success)';
+        if (statusBox) {
+          statusBox.style.background = isShort ? 'var(--gray-200)' : 'var(--white)';
+          statusBox.style.boxShadow = 'var(--shadow)';
+
+          if (statusLabel) {
+            statusLabel.textContent = isShort ? '⚠️ 残高不足' : '✅ 残高充足';
+            statusLabel.style.color = isShort ? 'var(--danger)' : 'var(--success)';
+          }
+
+          if (statusAmount) {
+            statusAmount.textContent = `${isShort ? '-' : '+'}${formatAmount(Math.abs(remaining))}`;
+            statusAmount.style.color = isShort ? 'var(--danger)' : 'var(--success)';
+          }
         }
-
-        if (statusAmount) {
-          statusAmount.textContent = `${isShort ? '-' : '+'}${formatAmount(Math.abs(remaining))}`;
-          statusAmount.style.color = isShort ? 'var(--danger)' : 'var(--success)';
-        }
+      } else {
+        if (noLinkedCards) noLinkedCards.style.display = 'block';
+        if (summarySection) summarySection.style.display = 'none';
       }
 
       if (listContainer) listContainer.appendChild(cardClone);
@@ -2542,8 +2816,8 @@ function renderBookmarks() {
       const card = cards.find(c => c.id === tx.card_id);
 
       // 店名・カテゴリ・金額
-      itemClone.querySelector('.shop').textContent = tx.shop || '（購入先未設定）';
-      itemClone.querySelector('.date').textContent = `${card ? card.name : ''} ${tx.category || ''}`;
+      itemClone.querySelector('.shop').textContent = getShopName(tx) || '（購入先未設定）';
+      itemClone.querySelector('.date').textContent = `${card ? card.name : ''} ${getCategoryName(tx)}`;
       itemClone.querySelector('.tx-amount').textContent = formatAmount(tx.amount);
 
       // メモ（tx.detail）が存在する場合のみ表示
@@ -2556,9 +2830,9 @@ function renderBookmarks() {
       }
 
       // ボタンのイベント設定（安全にnullチェック）
-      const btnDelete = itemClone.querySelector('.btn-delete');
-      if (btnDelete) {
-        btnDelete.addEventListener('click', (event) => {
+      const btnEdit = itemClone.querySelector('.btn-edit');
+      if (btnEdit) {
+        btnEdit.addEventListener('click', (event) => {
           openEditTransaction(tx.id);
         });
       }
@@ -2612,6 +2886,8 @@ let searchState = {
   cardId: '',
   category: '',
   shop: '',
+  shopId: null,
+  categoryId: null,
   tranYearMonth: '',
   yearMonth: '',
   amountMin: '',
@@ -2707,89 +2983,41 @@ function renderSearch() {
   }
 
   // ==========================================
-  // 購入先サジェスト・イベント設定
+  // 購入先・カテゴリのサジェスト(マスタ + 別名対応)
   // ==========================================
-  if (inputShop && suggestShop) {
-    const allShops = [...new Set(transactions.map(tx => tx.shop).filter(Boolean))].sort();
-    const updateShopSuggest = (value) => {
-      const filtered = value.trim() 
-        ? allShops.filter(s => s.toLowerCase().includes(value.toLowerCase())) 
-        : allShops;
-
-      if (filtered.length === 0) {
-        suggestShop.classList.remove('show');
-        suggestShop.innerHTML = '';
-        return;
-      }
-
-      suggestShop.innerHTML = filtered.slice(0, 30)
-        .map(shop => `<div class="suggest-item">${shop}</div>`)
-        .join('');
-      suggestShop.classList.add('show');
-
-      suggestShop.querySelectorAll('.suggest-item').forEach(item => {
-        const selectItem = () => {
-          inputShop.value = item.textContent;
-          searchState.shop = item.textContent;
-          suggestShop.classList.remove('show');
-          updateSearch(); 
-        };
-        item.addEventListener('click', selectItem);
-        item.addEventListener('mousedown', (e) => { e.preventDefault(); selectItem(); });
-      });
-    };
-
-    inputShop.addEventListener('input', (e) => {
-      searchState.shop = e.target.value;
-      updateShopSuggest(e.target.value);
+  setupSuggest({
+    input: inputShop,
+    box: suggestShop,
+    getMasters: () => shops,
+    onInput: (value) => {
+      searchState.shop = value;
+      searchState.shopId = null; // 手入力に戻したら、選択済みの id を解除
       updateSearch();
-    });
-    inputShop.addEventListener('focus', () => updateShopSuggest(inputShop.value));
-    inputShop.addEventListener('blur', () => setTimeout(() => suggestShop.classList.remove('show'), 200));
-  }
-
-  // ==========================================
-  // カテゴリサジェスト＆イベント設定
-  // ==========================================
-  if (inputCategory && suggestCategory) {
-    const allCategories = [...new Set(transactions.map(t => t.category).filter(Boolean))].sort();
-
-    const updateCategorySuggest = (value) => {
-      const filtered = value.trim() 
-        ? allCategories.filter(c => c.toLowerCase().includes(value.toLowerCase())) 
-        : allCategories;
-
-      if (filtered.length === 0) {
-        suggestCategory.classList.remove('show');
-        suggestCategory.innerHTML = '';
-        return;
-      }
-
-      suggestCategory.innerHTML = filtered.slice(0, 30)
-        .map(cat => `<div class="suggest-item">${cat}</div>`)
-        .join('');
-      suggestCategory.classList.add('show');
-
-      suggestCategory.querySelectorAll('.suggest-item').forEach(item => {
-        const selectItem = () => {
-          inputCategory.value = item.textContent;
-          searchState.category = item.textContent;
-          suggestCategory.classList.remove('show');
-          updateSearch(); 
-        };
-        item.addEventListener('click', selectItem);
-        item.addEventListener('mousedown', (e) => { e.preventDefault(); selectItem(); });
-      });
-    };
-
-    inputCategory.addEventListener('input', (e) => {
-      searchState.category = e.target.value;
-      updateCategorySuggest(e.target.value);
+    },
+    onSelect: (m) => {
+      inputShop.value = m.name;
+      searchState.shop = m.name;
+      searchState.shopId = m.id;
       updateSearch();
-    });
-    inputCategory.addEventListener('focus', () => updateCategorySuggest(inputCategory.value));
-    inputCategory.addEventListener('blur', () => setTimeout(() => suggestCategory.classList.remove('show'), 200));
-  }
+    },
+  });
+
+  setupSuggest({
+    input: inputCategory,
+    box: suggestCategory,
+    getMasters: () => categories,
+    onInput: (value) => {
+      searchState.category = value;
+      searchState.categoryId = null;
+      updateSearch();
+    },
+    onSelect: (m) => {
+      inputCategory.value = m.name;
+      searchState.category = m.name;
+      searchState.categoryId = m.id;
+      updateSearch();
+    },
+  });
 
   // ==========================================
   // 各種検索コントロールのイベント登録
@@ -2823,7 +3051,7 @@ function renderSearch() {
     // カテゴリカラーマップの作成
     const categoryMap = {};
     sortedResults.forEach(tx => {
-      const key = tx.category || '未分類';
+      const key = getCategoryName(tx) || '未分類';
       if (!categoryMap[key]) categoryMap[key] = 0;
       categoryMap[key] += tx.amount;
     });
@@ -2840,7 +3068,7 @@ function renderSearch() {
       const itemEl = itemClone.querySelector('.transaction-item');
 
       // 店舗名 
-      itemClone.querySelector('.shop-name').textContent = (tx.shop || '（購入先未設定）') + ' ';
+      itemClone.querySelector('.shop-name').textContent = (getShopName(tx) || '（購入先未設定）') + ' ';
       
       // 確定/未確定バッジ
       const badgeEl = itemClone.querySelector('.badge');
@@ -2854,10 +3082,10 @@ function renderSearch() {
 
       // カテゴリバッジ
       const badgeCategoryEl = itemClone.querySelector('.badge-category');
-      const catKey = tx.category || '未分類';
+      const catKey = getCategoryName(tx) || '未分類';
       
-      if (tx.category && badgeCategoryEl) {
-        badgeCategoryEl.textContent = tx.category;
+      if (getCategoryName(tx) && badgeCategoryEl) {
+        badgeCategoryEl.textContent = getCategoryName(tx);
         badgeCategoryEl.style.display = 'inline-block';
         badgeCategoryEl.style.fontSize = '10px';
         badgeCategoryEl.style.padding = '2px 6px';
@@ -2902,14 +3130,23 @@ function renderSearch() {
 }
 
 function getSearchResults() {
+  // 手入力のままでも、別名にヒットしたマスタの取引が出るよう id の集合を作る
+  const shopIds = (!searchState.shopId && (searchState.shop || '').trim())
+    ? matchingIds(shops, searchState.shop, { includeDeleted: true }) : null;
+  const categoryIds = (!searchState.categoryId && (searchState.category || '').trim())
+    ? matchingIds(categories, searchState.category, { includeDeleted: true }) : null;
+  const kwTokens = toTokens(searchState.keyword);
+
   return transactions.filter(tx => {
-    // 1. キーワード検索（ショップ、カテゴリ、詳細のいずれかに含まれるか）
-    if (searchState.keyword) {
-      const kw = searchState.keyword.toLowerCase();
-      const matchShop = tx.shop?.toLowerCase().includes(kw);
-      const matchCategory = tx.category?.toLowerCase().includes(kw);
-      const matchDetail = tx.detail?.toLowerCase().includes(kw);
-      if (!matchShop && !matchCategory && !matchDetail) return false;
+    // 1. キーワード検索（購入先・カテゴリ(別名含む)・詳細のいずれかに含まれるか）
+    if (kwTokens.length > 0) {
+      const shopM = shopById.get(tx.shop_id);
+      const catM = categoryById.get(tx.category_id);
+      const hay = normalize(
+        [shopM?.name, shopM?.keywords, catM?.name, catM?.keywords, tx.detail]
+          .filter(Boolean).join(' ')
+      );
+      if (!kwTokens.every(t => hay.includes(t))) return false;
     }
 
     // 2. カード絞り込み
@@ -2917,18 +3154,18 @@ function getSearchResults() {
       return false;
     }
 
-    // 3. カテゴリ絞り込み
-    if (searchState.category) {
-      if (!tx.category || !tx.category.toLowerCase().includes(searchState.category.toLowerCase())) {
-        return false;
-      }
+    // 3. カテゴリ絞り込み（候補を選んだ場合は id 一致、手入力は名前・別名の部分一致）
+    if (searchState.categoryId) {
+      if (tx.category_id !== searchState.categoryId) return false;
+    } else if (categoryIds && !categoryIds.has(tx.category_id)) {
+      return false;
     }
 
-    // 4. 購入先絞り込み
-    if (searchState.shop) {
-      if (!tx.shop || !tx.shop.toLowerCase().includes(searchState.shop.toLowerCase())) {
-        return false;
-      }
+    // 4. 購入先絞り込み（同上）
+    if (searchState.shopId) {
+      if (tx.shop_id !== searchState.shopId) return false;
+    } else if (shopIds && !shopIds.has(tx.shop_id)) {
+      return false;
     }
 
     // 5. 利用年月絞り込み
@@ -2940,7 +3177,7 @@ function getSearchResults() {
 
     // 6. 引き落とし年月絞り込み
     if (searchState.yearMonth) {
-      const billingDate = tx.billing_date || ''; 
+      const billingDate = tx.billing_date || '';
       if (!billingDate.startsWith(searchState.yearMonth)) {
         return false;
       }
@@ -2956,7 +3193,7 @@ function getSearchResults() {
       return false;
     }
 
-    return true; 
+    return true;
   });
 }
 
@@ -3006,7 +3243,7 @@ function updateSearch() {
 
       const categoryMap = {};
       results.forEach(tx => {
-        const key = tx.category || '未分類';
+        const key = getCategoryName(tx) || '未分類';
         if (!categoryMap[key]) categoryMap[key] = 0;
         categoryMap[key] += tx.amount;
       });
@@ -3021,7 +3258,7 @@ function updateSearch() {
         const card = cards.find(c => c.id === tx.card_id);
         const itemEl = itemClone.querySelector('.transaction-item');
 
-        itemClone.querySelector('.shop-name').textContent = (tx.shop || '（購入先未設定）') + ' ';
+        itemClone.querySelector('.shop-name').textContent = (getShopName(tx) || '（購入先未設定）') + ' ';
 
         const badgeEl = itemClone.querySelector('.badge');
         if (tx.is_confirmed) {
@@ -3033,9 +3270,9 @@ function updateSearch() {
         }
 
         const badgeCategoryEl = itemClone.querySelector('.badge-category');
-        const catKey = tx.category || '未分類';
-        if (tx.category && badgeCategoryEl) {
-          badgeCategoryEl.textContent = tx.category;
+        const catKey = getCategoryName(tx) || '未分類';
+        if (getCategoryName(tx) && badgeCategoryEl) {
+          badgeCategoryEl.textContent = getCategoryName(tx);
           badgeCategoryEl.style.display = 'inline-block';
           badgeCategoryEl.style.fontSize = '10px';
           badgeCategoryEl.style.padding = '2px 6px';
@@ -3081,6 +3318,8 @@ function clearSearch() {
     cardId: '',
     category: '',      
     shop: '',          
+    shopId: null,
+    categoryId: null,
     tranYearMonth: '', 
     yearMonth: '',
     amountMin: '',
@@ -3116,8 +3355,8 @@ function sortTransactions(transactionsArray, sortKey, sortOrder) {
         break;
       case 'shop':
       case 'name':
-        valA = a.shop || '';
-        valB = b.shop || '';
+        valA = getShopName(a);
+        valB = getShopName(b);
         // 文字列比較（localeCompare）
         return sortOrder === 'asc' 
           ? valA.localeCompare(valB, 'ja') 
@@ -3220,7 +3459,7 @@ async function showDeletedTab(tab) {
       data.forEach(tx => {
         const itemClone = tmplTxItem.content.cloneNode(true);
 
-        itemClone.querySelector('.card-title').textContent = tx.shop || '（購入先未設定）';
+        itemClone.querySelector('.card-title').textContent = getShopName(tx) || '（購入先未設定）';
         itemClone.querySelector('.tx-amount').textContent = formatAmount(tx.amount);
         itemClone.querySelector('.btn-restore').addEventListener('click', () => {
           restoreTransaction(tx.id);
@@ -3400,8 +3639,8 @@ async function saveTransaction(id) {
     const used_date = document.getElementById('tx-date').value;
     const card_id = document.getElementById('tx-card').value;
     const amount = parseInt(document.getElementById('tx-amount').value);
-    const shop = document.getElementById('tx-shop').value.trim();
-    const category = document.getElementById('tx-category').value.trim();
+    const shopName = document.getElementById('tx-shop').value.trim();
+    const categoryName = document.getElementById('tx-category').value.trim();
     const detail = document.getElementById('tx-detail').value.trim();
     const is_confirmed = document.getElementById('tx-confirmed').checked;
     const is_bookmarked = document.getElementById('tx-bookmarked').checked;
@@ -3414,16 +3653,20 @@ async function saveTransaction(id) {
     }
 
     try {
+      const curTx = id ? transactions.find(t => t.id === id) : null;
+      // 名前 → マスタ id（未登録の名前ならマスタを新規作成）
+      const shop_id = await resolveMasterId('shops', shops, shopName, curTx?.shop_id);
+      const category_id = await resolveMasterId('categories', categories, categoryName, curTx?.category_id);
       if (id) {
         // 更新モード
         const { error } = await window._db.from('transactions')
-          .update({ used_date, card_id, amount, shop, category, detail, is_confirmed, is_bookmarked, is_deleted, updated_at: new Date() })
+          .update({ used_date, card_id, amount, shop_id, category_id, detail, is_confirmed, is_bookmarked, is_deleted, updated_at: new Date() })
           .eq('id', id);
         if (error) throw error;
       } else {
         // 新規追加モード
         const { error } = await window._db.from('transactions')
-          .insert({ used_date, card_id, amount, shop, category, detail, is_confirmed, is_bookmarked });
+          .insert({ used_date, card_id, amount, shop_id, category_id, detail, is_confirmed, is_bookmarked });
         if (error) throw error;
       }
 
@@ -3483,14 +3726,29 @@ function showTransactionModal(tx) {
   // 値の初期化
   if (inputDate) inputDate.value = tx?.used_date || today;
   if (inputAmount) inputAmount.value = tx?.amount || '';
-  if (inputShop) inputShop.value = tx?.shop || '';
-  if (inputCategory) inputCategory.value = tx?.category || '';
+  if (inputShop) inputShop.value = tx ? getShopName(tx) : '';
+  if (inputCategory) inputCategory.value = tx ? getCategoryName(tx) : '';
   if (inputDetail) inputDetail.value = tx?.detail || '';
   if (inputBillingDate) inputBillingDate.value = tx?.billing_date ? formatDate(tx.billing_date) : '';
 
   // チェックボックスの状態設定
   if (checkConfirmed) checkConfirmed.checked = !!tx?.is_confirmed;
   if (checkBookmarked) checkBookmarked.checked = !!tx?.is_bookmarked;
+
+  // 購入先・カテゴリのサジェスト(マスタ + 別名対応)
+  // ※ body に追加する前の clone 内の要素に結びつける(検索画面と id が重複しても混ざらない)
+  setupSuggest({
+    input: inputShop,
+    box: clone.querySelector('#shop-suggest'),
+    getMasters: () => shops,
+    onSelect: (m) => { inputShop.value = m.name; },
+  });
+  setupSuggest({
+    input: inputCategory,
+    box: clone.querySelector('#category-suggest'),
+    getMasters: () => categories,
+    onSelect: (m) => { inputCategory.value = m.name; },
+  });
 
   // カード選択肢（select）の生成
   if (selectCard) {
@@ -3541,150 +3799,6 @@ existingModals.forEach(m => m.remove());
 
 document.body.appendChild(clone);
 document.body.style.overflow = 'hidden';
-
-// ==================== 【修正】サジェスト機能セットアップ ====================
-// ✅ setTimeout で要素を取得（body 追加完了を待つ）
-setTimeout(() => {
-  // ✅ clone ではなく document から取得する
-  const shopInput = document.querySelector('#tx-shop');
-  const shopSuggest = document.querySelector('#shop-suggest');
-  const categoryInput = document.querySelector('#tx-category');
-  const categorySuggest = document.querySelector('#category-suggest');
-
-  console.log('🔍 shopInput:', shopInput);
-  console.log('🔍 shopSuggest:', shopSuggest);
-
-  // 店舗名サジェスト
-  if (shopInput && shopSuggest) {
-    const allShops = [...new Set(
-      transactions.map(t => t.shop).filter(Boolean)
-    )].sort();
-
-    console.log('✅ 利用可能な店舗数:', allShops.length);
-
-   const updateShopSuggest = (value) => {
-  console.log('🔎 検索キーワード:', value);
-  
-  // ✅ 修正：空欄時は全件、入力時はフィルタ
-  const filtered = value.trim() 
-    ? allShops.filter(s => s.toLowerCase().includes(value.toLowerCase())) 
-    : allShops;  // ← 空配列ではなく全件を返す
-
-  console.log('📊 フィルタ後:', filtered.length, '件');
-
-  // ✅ 修正：candidates が 0 件の場合のみ隠す
-  if (filtered.length === 0) {
-    shopSuggest.classList.remove('show');
-    shopSuggest.innerHTML = '';
-    return;
-  }
-
-  // ✅ 表示件数を30件に制限
-  shopSuggest.innerHTML = filtered.slice(0, 30)
-    .map(shop => `<div class="suggest-item">${shop}</div>`)
-    .join('');
-
-  shopSuggest.classList.add('show');
-  console.log('✨ サジェスト表示、件数:', filtered.slice(0, 30).length);
-
-  // ✅ 各サジェスト項目にクリックイベントを追加
-  shopSuggest.querySelectorAll('.suggest-item').forEach(item => {
-    item.addEventListener('click', (e) => {
-      e.stopPropagation();
-      console.log('👉 クリック:', item.textContent);
-      shopInput.value = item.textContent;
-      shopSuggest.classList.remove('show');
-    });
-
-    item.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      console.log('🖱️ マウスダウン:', item.textContent);
-      shopInput.value = item.textContent;
-      shopSuggest.classList.remove('show');
-    });
-  });
-};
-
-    shopInput.addEventListener('focus', () => {
-      console.log('📍 focus イベント');
-      updateShopSuggest(shopInput.value);
-    });
-
-    shopInput.addEventListener('input', (e) => {
-      console.log('✏️ input イベント:', e.target.value);
-      updateShopSuggest(e.target.value);
-    });
-
-    shopInput.addEventListener('blur', () => {
-      console.log('👋 blur イベント');
-      setTimeout(() => shopSuggest.classList.remove('show'), 200);
-    });
-
-    console.log('✅ 店舗サジェスト初期化完了');
-  } else {
-    console.error('❌ shopInput または shopSuggest が見つかりません', { shopInput, shopSuggest });
-  }
-
-  // カテゴリサジェスト（同じロジック）
-  if (categoryInput && categorySuggest) {
-    const allCategories = [...new Set(
-      transactions.map(t => t.category).filter(Boolean)
-    )].sort();
-
-    console.log('✅ 利用可能なカテゴリ数:', allCategories.length);
-
-   const updateCategorySuggest = (value) => {
-  // ✅ 修正：空欄時は全件、入力時はフィルタ
-  const filtered = value.trim() 
-    ? allCategories.filter(c => c.toLowerCase().includes(value.toLowerCase())) 
-    : allCategories;  // ← 空配列ではなく全件を返す
-
-  // ✅ 修正：candidates が 0 件の場合のみ隠す
-  if (filtered.length === 0) {
-    categorySuggest.classList.remove('show');
-    categorySuggest.innerHTML = '';
-    return;
-  }
-
-  categorySuggest.innerHTML = filtered.slice(0, 30)
-    .map(cat => `<div class="suggest-item">${cat}</div>`)
-    .join('');
-
-  categorySuggest.classList.add('show');
-
-  categorySuggest.querySelectorAll('.suggest-item').forEach(item => {
-    item.addEventListener('click', (e) => {
-      e.stopPropagation();
-      categoryInput.value = item.textContent;
-      categorySuggest.classList.remove('show');
-    });
-
-    item.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      categoryInput.value = item.textContent;
-      categorySuggest.classList.remove('show');
-    });
-  });
-};
-
-    categoryInput.addEventListener('focus', () => {
-      updateCategorySuggest(categoryInput.value);
-    });
-
-    categoryInput.addEventListener('input', (e) => {
-      updateCategorySuggest(e.target.value);
-    });
-
-    categoryInput.addEventListener('blur', () => {
-      setTimeout(() => categorySuggest.classList.remove('show'), 200);
-    });
-
-    console.log('✅ カテゴリサジェスト初期化完了');
-  } else {
-    console.error('❌ categoryInput または categorySuggest が見つかりません', { categoryInput, categorySuggest });
-  }
-
-}, 100);
 
 // ==================== 【改善】引き落とし予定日の自動計算 ====================
 setTimeout(() => {
@@ -3848,6 +3962,209 @@ function handleTouchEnd(e) {
 
 
 
+
+// ==================== マスタ管理（購入先・カテゴリ） ====================
+let mastersTab = 'shops';          // 'shops' | 'categories'
+let mastersFilter = '';
+let mastersShowDeleted = false;
+
+const MASTER_KINDS = {
+  shops:      { table: 'shops',      label: '購入先',   fk: 'shop_id',     list: () => shops },
+  categories: { table: 'categories', label: 'カテゴリ', fk: 'category_id', list: () => categories },
+};
+
+// 別名の文字列を整える（区切りを半角スペースに揃えて、重複を除く）
+const cleanKeywords = (str) =>
+  [...new Set(String(str ?? '').split(/[\s,、，]+/).filter(Boolean))].join(' ');
+
+function renderMasters() {
+  const cfg = MASTER_KINDS[mastersTab];
+  const clone = document.getElementById('tmpl-masters').content.cloneNode(true);
+
+  // タブ（購入先 / カテゴリ）
+  const tabShops = clone.querySelector('#btn-masters-shops');
+  const tabCats = clone.querySelector('#btn-masters-categories');
+  tabShops.className = mastersTab === 'shops' ? 'btn btn-primary' : 'btn btn-ghost';
+  tabCats.className = mastersTab === 'categories' ? 'btn btn-primary' : 'btn btn-ghost';
+  tabShops.addEventListener('click', () => { mastersTab = 'shops'; mastersFilter = ''; renderPage(); });
+  tabCats.addEventListener('click', () => { mastersTab = 'categories'; mastersFilter = ''; renderPage(); });
+
+  // 追加ボタン
+  const addBtn = clone.querySelector('#btn-add-master');
+  addBtn.textContent = `＋ ${cfg.label}を追加`;
+  addBtn.addEventListener('click', () => showMasterModal(mastersTab, null));
+
+  // 絞り込み（名前・別名どちらでもヒット）
+  const filterInput = clone.querySelector('#masters-filter');
+  const showDeletedCheck = clone.querySelector('#masters-show-deleted');
+  filterInput.value = mastersFilter;
+  showDeletedCheck.checked = mastersShowDeleted;
+
+  const listContainer = clone.querySelector('.master-list-container');
+  const noDataEl = clone.querySelector('.no-data');
+  const tmplItem = document.getElementById('tmpl-master-item');
+
+  const renderList = () => {
+    listContainer.replaceChildren();
+
+    // 利用件数（削除されていない利用データのみ）
+    const counts = new Map();
+    transactions.forEach((tx) => {
+      const id = tx[cfg.fk];
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    });
+
+    const items = cfg.list()
+      .filter((m) => mastersShowDeleted || !m.is_deleted)
+      .filter((m) => matchMaster(m, mastersFilter).hit);
+
+    noDataEl.style.display = items.length === 0 ? 'block' : 'none';
+
+    items.forEach((m) => {
+      const el = tmplItem.content.cloneNode(true);
+      const row = el.querySelector('.master-item');
+
+      el.querySelector('.master-name').textContent = m.name;
+
+      const kwEl = el.querySelector('.master-keywords');
+      if (m.keywords) {
+        kwEl.textContent = m.keywords;
+      } else {
+        kwEl.style.display = 'none';
+      }
+
+      el.querySelector('.master-count').textContent = `${counts.get(m.id) || 0}件`;
+
+      if (m.is_deleted) {
+        row.classList.add('master-item-deleted');
+        el.querySelector('.master-deleted-badge').style.display = 'inline-flex';
+      }
+
+      row.addEventListener('click', () => showMasterModal(mastersTab, m));
+      listContainer.appendChild(el);
+    });
+  };
+
+  filterInput.addEventListener('input', (e) => { mastersFilter = e.target.value; renderList(); });
+  showDeletedCheck.addEventListener('change', (e) => { mastersShowDeleted = e.target.checked; renderList(); });
+
+  renderList();
+  return clone;
+}
+
+// マスタの追加・編集モーダル（m が null なら追加）
+function showMasterModal(kind, m) {
+  const cfg = MASTER_KINDS[kind];
+  const isEdit = !!m;
+  const clone = document.getElementById('tmpl-master-modal').content.cloneNode(true);
+
+  clone.querySelector('.modal-title').textContent = `${cfg.label}${isEdit ? '編集' : '追加'}`;
+  clone.querySelector('#master-name').value = m?.name || '';
+  clone.querySelector('#master-keywords').value = m?.keywords || '';
+
+  if (isEdit) {
+    // 他のマスタへの統合（表記ゆれの整理）
+    const others = cfg.list().filter((o) => !o.is_deleted && o.id !== m.id);
+    if (others.length > 0 && !m.is_deleted) {
+      clone.querySelector('.master-merge-group').style.display = 'block';
+      const mergeSelect = clone.querySelector('#master-merge');
+      others.forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.name;
+        mergeSelect.appendChild(opt);
+      });
+    }
+
+    // 削除（論理削除）。削除済みのマスタは、チェックを外すと復元できる
+    clone.querySelector('.delete-check').style.display = 'block';
+    clone.querySelector('#master-delete').checked = !!m.is_deleted;
+    clone.querySelector('.master-delete-label').textContent = m.is_deleted
+      ? '削除済み（チェックを外すと復元します）'
+      : `この${cfg.label}を削除する（過去の利用データの表示は残ります）`;
+  }
+
+  clone.querySelector('.btn-save').addEventListener('click', () => saveMaster(kind, m || null));
+  clone.querySelector('#btn-cancel').addEventListener('click', () => closeModal());
+
+  document.querySelectorAll('.modal-overlay').forEach((el) => el.remove());
+  document.body.appendChild(clone);
+  document.body.style.overflow = 'hidden';
+}
+
+async function saveMaster(kind, m) {
+  const cfg = MASTER_KINDS[kind];
+  const btnEl = document.querySelector('.btn-save');
+
+  await withSaveGuard(btnEl, async () => {
+    const name = document.getElementById('master-name').value.trim();
+    const keywords = cleanKeywords(document.getElementById('master-keywords').value);
+    const is_deleted = document.getElementById('master-delete')?.checked || false;
+    const mergeId = document.getElementById('master-merge')?.value || '';
+
+    if (!name) {
+      alert(`${cfg.label}の名前を入力してください`);
+      return;
+    }
+
+    // 同じ名前（全角/半角・大文字小文字・ひらがな/カタカナの違いも同一視）の重複を防ぐ
+    if (!is_deleted) {
+      const nameN = normalize(name).trim();
+      const dup = cfg.list().find(
+        (o) => o.id !== m?.id && !o.is_deleted && normalize(o.name).trim() === nameN
+      );
+      if (dup) {
+        alert(`「${dup.name}」と同じ名前が既に登録されています。\n同じものなら、編集画面の「他のマスタに統合」でまとめられます。`);
+        return;
+      }
+    }
+
+    const target = mergeId ? cfg.list().find((o) => o.id === mergeId) : null;
+    if (m && target) {
+      if (!confirm(`「${m.name}」の利用データをすべて「${target.name}」に移して統合しますか？\nこの操作は元に戻せません。`)) return;
+    }
+
+    try {
+      if (m && target) {
+        // 1. 利用データを統合先に付け替える（削除済みの利用データも含む）
+        const { error: txError } = await window._db.from('transactions')
+          .update({ [cfg.fk]: target.id, updated_at: new Date() })
+          .eq(cfg.fk, m.id);
+        if (txError) throw txError;
+
+        // 2. 統合先の別名に、統合元の名前と別名を足す（古い名前でも検索できるように）
+        const merged = cleanKeywords(`${target.keywords || ''} ${m.name} ${name} ${keywords}`);
+        const { error: tgtError } = await window._db.from(cfg.table)
+          .update({ keywords: merged, updated_at: new Date() })
+          .eq('id', target.id);
+        if (tgtError) throw tgtError;
+
+        // 3. 統合元は削除済みにする
+        const { error: srcError } = await window._db.from(cfg.table)
+          .update({ is_deleted: true, updated_at: new Date() })
+          .eq('id', m.id);
+        if (srcError) throw srcError;
+      } else if (m) {
+        const { error } = await window._db.from(cfg.table)
+          .update({ name, keywords, is_deleted, updated_at: new Date() })
+          .eq('id', m.id);
+        if (error) throw error;
+      } else {
+        const { error } = await window._db.from(cfg.table).insert({ name, keywords });
+        if (error) throw error;
+      }
+
+      closeModal();
+      await loadData();
+      renderPage();
+      showToast(m && target ? `✅ 「${target.name}」に統合しました` : '✅ 保存しました');
+    } catch (e) {
+      // 23505 = ユニーク制約違反（同じ名前が既にある）
+      showToast(e?.code === '23505' ? '❌ 同じ名前が既に登録されています' : '❌ 保存に失敗しました', 'error');
+      console.error(e);
+    }
+  });
+}
 
 // ==================== ナビ設定画面 ====================
 function renderNavSettings() {
