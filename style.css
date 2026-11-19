@@ -1974,12 +1974,30 @@ display: flex;
   border-bottom: none;
 }
 
+
 .search-item .tx-detail {
   display:none;
   font-size: 10px;
   color: var(--gray-400);
   /* margin-top: 2px; */
   width:100%
+}
+
+.search-detail {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.search-detail dt {
+  color: var(--gray-400, #888);
+}
+
+.search-detail dd {
+  margin: 0;
+  word-break: break-all;
 }
 
 
@@ -2020,6 +2038,31 @@ display: flex;
   background: none;
   cursor: pointer;
 }
+/* 削除済み一覧の詳細表示（項目名 / 値 の2列） */
+.deleted-detail {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  font-size: 11px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--gray-200);
+}
+.deleted-detail dt {
+  color: var(--gray-400);
+  white-space: nowrap;
+}
+.deleted-detail dd {
+  color: var(--gray-100);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;   /* idなど長い文字列を折り返す */
+  white-space: pre-wrap;     /* 詳細メモの改行を保つ */
+}
+
+
+
+
 /* ---------- ナビ設定 ---------- */
 .page-desc {
   font-size: 12px;

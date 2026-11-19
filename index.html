@@ -785,12 +785,12 @@
           <option value="">すべて</option>
         </select>
       </div>
-      <div class="form-group">
+      <div class="form-group suggest-wrap">
         <label class="form-label">カテゴリ</label>
         <input class="form-input" id="search-category" type="text" placeholder="例：食費" autocomplete="off">
         <div class="suggest-list" id="category-suggest"></div>
       </div>
-            <div class="form-group">
+            <div class="form-group suggest-wrap">
         <label class="form-label">購入先</label>
         <input class="form-input" id="search-shop" type="text" placeholder="例：Amazon" autocomplete="off">
         <div class="suggest-list" id="shop-suggest"></div>
@@ -857,11 +857,22 @@
         <span class="shop-name"></span>
         <span class="badge"></span>
         <span class="badge-category"></span>
+        <div class="transaction-amount" style="margin-left: auto"></div>
       </div>
       <div class="date-category tx-meta-text"></div>
       <div class="tx-detail tx-meta-text" style="display:none"></div>
-    </div>
-    <div class="transaction-amount"></div>
+
+<!-- ★ 詳細枠（初期状態は非表示） -->
+      <dl class="search-detail" ></dl>
+      <!-- style="display:none" -->
+
+      <!-- コンパクトな開閉リンク
+      <div class="toggle-detail-btn" style="display:none">
+        <span class="toggle-label">
+          もっと見る <i class="ph-bold ph-caret-down"></i>
+        </span>
+      </div> -->
+
   </div>
 </template>
 
@@ -890,6 +901,7 @@
     <div class="card-header">
       <span class="card-title"></span>
     </div>
+    <dl class="deleted-detail"></dl>
     <div class="deleted-item-actions">
       <button class="btn btn-ghost btn-restore">復元</button>
       <button class="btn btn-danger btn-perm-delete">完全削除</button>
@@ -904,6 +916,7 @@
       <span class="card-title"></span>
       <span class="tx-amount"></span>
     </div>
+    <dl class="deleted-detail"></dl>
     <div class="deleted-item-actions">
       <button class="btn btn-ghost btn-restore">復元</button>
       <button class="btn btn-danger btn-perm-delete">完全削除</button>

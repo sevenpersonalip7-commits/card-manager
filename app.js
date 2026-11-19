@@ -1818,6 +1818,11 @@ recurringPayments.forEach(rp => {
     const toggleButtons = clone.querySelector('.toggle-buttons');
     if (toggleButtons) toggleButtons.style.display = 'flex';
 
+    const expandYearsBtn = clone.querySelector('#btn-expand-all-years');
+    const collapseYearsBtn = clone.querySelector('#btn-collapse-all-years');
+    if (expandYearsBtn) expandYearsBtn.addEventListener('click', () => expandAllYears());
+    if (collapseYearsBtn) collapseYearsBtn.addEventListener('click', () => collapseAllYears());
+
     const yearsContainer = clone.querySelector('.years-container');
     const tmplYear = document.getElementById('tmpl-year-group');
     const tmplMonth = document.getElementById('tmpl-month-item');
@@ -2051,6 +2056,10 @@ function renderRecurring() {
   const tmplRecurring = document.getElementById('tmpl-recurring');
   const clone = tmplRecurring.content.cloneNode(true);
 
+  // 「＋ 定期支払いを追加」ボタン（0件のときも押せるよう、一覧のループの外で結びつける）
+  const addRecurringBtn = clone.querySelector('#btn-add-recurring');
+  if (addRecurringBtn) addRecurringBtn.addEventListener('click', () => openAddRecurring());
+
   if (recurringPayments.length === 0) {
     clone.querySelector('.no-data').style.display = 'block';
   } else {
@@ -2078,11 +2087,6 @@ function renderRecurring() {
         openEditRecurring(r.id);
       });
 
-      // 定期支払を追加モーダル起動設定
-      const addBtn = clone.querySelector("#btn-add-recurring");
-      addBtn.addEventListener('click',() =>{
-        openAddRecurring();
-      })
 
       // 名称と金額
       itemClone.querySelector('.recurring-name').textContent = r.name;
@@ -2104,15 +2108,15 @@ function renderRecurring() {
       const badgeContainer = itemClone.querySelector('.badge-status-container');
       if (!r.is_active) {
         badgeContainer.appendChild(
-          createBadge('オフ中', 'var(--gray-800)', 'var(--gray-400)')
+          createBadge('オフ中', 'var(--gray-200)', 'var(--gray-400)')
         );
       } else if (isDue && processed) {
         badgeContainer.appendChild(
-          createBadge('今月処理済', 'var(--white)', 'var(--success)')
+          createBadge('今月処理済', '#1a2d1a', 'var(--success)')
         );
       } else if (isDue && !processed) {
         badgeContainer.appendChild(
-          createBadge('今月未処理', 'var(--white)', 'var(--danger)')
+          createBadge('今月未処理', '#2d1a1a', 'var(--danger)')
         );
       }
 
@@ -2260,12 +2264,6 @@ async function saveRecurring(id) {
 
 
 
-
-// ソート状態を保持する変数（デフォルト：不足額順・降順）
-let bankSortKey = 'shortage';
-let bankSortOrder = 'desc'; // 'asc' または 'desc'
-
-// 口座画面描写
 function renderBanks() {
   const today = new Date();
   const currentYear = today.getFullYear();
@@ -2282,36 +2280,6 @@ function renderBanks() {
     });
   }
 
-  // --- ソートUIのイベント設定 ---
-  const sortSelect = clone.querySelector('#bank-sort-key');
-  const sortOrderBtn = clone.querySelector('#bank-sort-order-btn');
-  const sortOrderIcon = clone.querySelector('.home-tran-sort-order-icon');
-  const sortOrderText = clone.querySelector('.home-tran-sort-order-text');
-
- if (sortSelect) {
-    sortSelect.value = bankSortKey;
-    sortSelect.addEventListener('change', (e) => {
-      bankSortKey = e.target.value;
-      renderApp(); // ← アプリ全体を再描画する正しい関数に変更
-    });
-  }
-
-  if (sortOrderBtn) {
-    // アイコンとテキストの初期同期
-    if (bankSortOrder === 'asc') {
-      if (sortOrderIcon) sortOrderIcon.className = 'ph-bold ph-sort-ascending home-tran-sort-order-icon';
-      if (sortOrderText) sortOrderText.textContent = '昇順';
-    } else {
-      if (sortOrderIcon) sortOrderIcon.className = 'ph-bold ph-sort-descending home-tran-sort-order-icon';
-      if (sortOrderText) sortOrderText.textContent = '降順';
-    }
-
-    sortOrderBtn.addEventListener('click', () => {
-      bankSortOrder = bankSortOrder === 'asc' ? 'desc' : 'asc';
-      renderApp(); // ← ここも同様に renderApp() に変更
-    });
-  }
-
   if (bankAccounts.length === 0) {
     const noDataEl = clone.querySelector('.no-data');
     if (noDataEl) noDataEl.style.display = 'block';
@@ -2321,95 +2289,7 @@ function renderBanks() {
     const tmplRecItem = document.getElementById('tmpl-bank-recurring-item');
     const tmplCardItem = document.getElementById('tmpl-bank-card-item');
 
-    // 事前に各口座の未処理金額などを計算し、ソート用データを作成
-    const enrichedBanks = bankAccounts.map(bank => {
-      // 1. カード計算
-      const linkedCards = cards.filter(c => c.bank_account_id === bank.id);
-      let totalUnprocessed = 0;
-      let totalProcessed = 0;
-
-      const cardBillingData = linkedCards.map(card => {
-        const cardTx = transactions.filter(tx => {
-          if (tx.card_id !== card.id) return false;
-          const billing = calcBillingDate(tx.used_date, card.closing_day, card.billing_day);
-          return isSameMonth(billing, today);
-        });
-        const amount = cardTx.reduce((sum, tx) => sum + tx.amount, 0);
-        const billingLastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-        const billingDay = Math.min(card.billing_day, billingLastDay);
-        return { card, amount, billingDay };
-      });
-
-      cardBillingData.forEach(({ card, amount }) => {
-        if (isCardBillingProcessed(card.id, currentYear, currentMonth)) {
-          totalProcessed += amount;
-        } else {
-          totalUnprocessed += amount;
-        }
-      });
-
-      // 2. 定期支払い計算
-      const linkedRecurring = recurringPayments.filter(r => r.bank_account_id === bank.id);
-      const dueRecurring = linkedRecurring.filter(r => isRecurringDueThisMonth(r, today));
-
-      dueRecurring.forEach(r => {
-        if (r.is_active) {
-          if (isRecurringProcessed(r.id, currentYear, currentMonth)) {
-            totalProcessed += r.amount;
-          } else {
-            totalUnprocessed += r.amount;
-          }
-        }
-      });
-
-      const hasAnyPayment = (cardBillingData.length > 0) || (dueRecurring.length > 0);
-      const remaining = bank.balance - totalUnprocessed;
-      const isShort = remaining < 0;
-      const shortageAmount = isShort ? Math.abs(remaining) : 0; // 不足額
-
-      return {
-        bank,
-        totalUnprocessed,
-        totalProcessed,
-        cardBillingData,
-        dueRecurring,
-        hasAnyPayment,
-        remaining,
-        shortageAmount
-      };
-    });
-
-    // --- 並び替えロジックの適用 ---
-    enrichedBanks.sort((a, b) => {
-      const multiplier = bankSortOrder === 'asc' ? 1 : -1;
-
-      if (bankSortKey === 'balance') {
-        // 残高順
-        return (a.bank.balance - b.bank.balance) * multiplier;
-      } 
-      else if (bankSortKey === 'name') {
-        // 口座名順 (localeCompare)
-        return a.bank.name.localeCompare(b.bank.name, 'ja') * multiplier;
-      } 
-      else {
-        // 不足額順：カードや定期支払いの紐づきがないものは後ろに回し、残高の昇順/降順に合わせる
-        if (a.hasAnyPayment !== b.hasAnyPayment) {
-          return a.hasAnyPayment ? -1 : 1; // 支払い予定があるものを手前に
-        }
-        if (!a.hasAnyPayment && !b.hasAnyPayment) {
-          // 両方とも紐づきがない場合は、残高の昇順・降順に準じる
-          return (a.bank.balance - b.bank.balance) * multiplier;
-        }
-        // 両方とも紐づきがある場合は不足額の多い順（基本は降順ベース、指定に合わせる）
-        if (a.shortageAmount !== b.shortageAmount) {
-          return (b.shortageAmount - a.shortageAmount) * (bankSortOrder === 'asc' ? -1 : 1);
-        }
-        return 0;
-      }
-    });
-
-    // ソートされた順序で描画
-    enrichedBanks.forEach(({ bank, totalUnprocessed, totalProcessed, cardBillingData, dueRecurring, hasAnyPayment, remaining }) => {
+    bankAccounts.forEach(bank => {
       const cardClone = tmplCard.content.cloneNode(true);
 
       const bankNameEl = cardClone.querySelector('.bank-name');
@@ -2418,7 +2298,7 @@ function renderBanks() {
       const bankBalanceEl = cardClone.querySelector('.bank-balance');
       if (bankBalanceEl) bankBalanceEl.textContent = formatAmount(bank.balance);
 
-      // 編集ボタン
+      // 編集ボタンのイベントリスナー
       const editBtn = cardClone.querySelector('.btn-edit-bank');
       if (editBtn) {
         editBtn.addEventListener('click', (e) => {
@@ -2428,61 +2308,111 @@ function renderBanks() {
         });
       }
 
-      // 1. カード引き落としの描画
+      let totalUnprocessed = 0;
+      let totalProcessed = 0;
+
+      // 1. 口座に紐付いたカードの計算・表示処理
+      const linkedCards = cards.filter(c => c.bank_account_id === bank.id);
+      
+      // 引き落とし日昇順・金額降順でソート
+      const cardBillingData = linkedCards.map(card => {
+        const cardTx = transactions.filter(tx => {
+          if (tx.card_id !== card.id) return false;
+          const billing = calcBillingDate(tx.used_date, card.closing_day, card.billing_day);
+          return isSameMonth(billing, today);
+        });
+        const amount = cardTx.reduce((sum, tx) => sum + tx.amount, 0);
+
+        const billingLastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+        const billingDay = Math.min(card.billing_day, billingLastDay);
+
+        return { card, amount, billingDay };
+      }).sort((a, b) => {
+        if (a.billingDay !== b.billingDay) {
+          return a.billingDay - b.billingDay;
+        }
+        return b.amount - a.amount;
+      });
+
       const cardBillingSection = cardClone.querySelector('.card-billing-section');
+      const noLinkedCards = cardClone.querySelector('.no-linked-cards');
+
       if (cardBillingData.length > 0) {
         if (cardBillingSection) cardBillingSection.style.display = 'block';
+        
         const cardBillingList = cardClone.querySelector('.card-billing-list');
         if (cardBillingList) {
-          cardBillingData.sort((x, y) => x.billingDay !== y.billingDay ? x.billingDay - y.billingDay : y.amount - x.amount)
-            .forEach(({ card, amount, billingDay }) => {
-              const cardItemClone = tmplCardItem.content.cloneNode(true);
-              const isProcessed = isCardBillingProcessed(card.id, currentYear, currentMonth);
-              const dateStr = `${currentMonth}/${String(billingDay).padStart(2, '0')}`;
+          cardBillingData.forEach(({ card, amount, billingDay }) => {
+            const cardItemClone = tmplCardItem.content.cloneNode(true);
+            const isProcessed = isCardBillingProcessed(card.id, currentYear, currentMonth);
 
-              const cardNameEl = cardItemClone.querySelector('.card-name');
-              if (cardNameEl) cardNameEl.textContent = card.name;
+            if (isProcessed) {
+              totalProcessed += amount;
+            } else {
+              totalUnprocessed += amount;
+            }
 
-              const billingDateEl = cardItemClone.querySelector('.billing-date-text');
-              if (billingDateEl) billingDateEl.textContent = `${dateStr}引き落とし`;
+            // 修正: すでに引数で渡されている billingDay を利用する
+            const dateStr = `${currentMonth}/${String(billingDay).padStart(2, '0')}`;
 
-              const amountEl = cardItemClone.querySelector('.billing-amount');
-              if (amountEl) {
-                amountEl.textContent = formatAmount(amount);
-                amountEl.style.color = isProcessed ? 'var(--gray-400)' : 'var(--text)';
+            const cardNameEl = cardItemClone.querySelector('.card-name');
+            if (cardNameEl) cardNameEl.textContent = card.name;
+
+            const billingDateEl = cardItemClone.querySelector('.billing-date-text');
+            if (billingDateEl) billingDateEl.textContent = `${dateStr}引き落とし`;
+
+            const amountEl = cardItemClone.querySelector('.billing-amount');
+            if (amountEl) {
+              amountEl.textContent = formatAmount(amount);
+amountEl.style.color = isProcessed ? 'var(--gray-400)' : 'var(--text)';
+            }
+
+            const badgeProcessed = cardItemClone.querySelector('.badge-card-processed');
+            const btnProcess = cardItemClone.querySelector('.btn-process-card');
+
+            if (isProcessed) {
+              if (badgeProcessed) badgeProcessed.style.display = 'inline';
+              if (btnProcess) btnProcess.style.display = 'none';
+            } else {
+              if (badgeProcessed) badgeProcessed.style.display = 'none';
+              if (btnProcess && amount > 0) {
+                btnProcess.style.display = 'inline-block';
+                btnProcess.addEventListener('click', () => {
+                  processCardBilling(card.id, amount, currentYear, currentMonth);
+                });
+              } else if (btnProcess) {
+                btnProcess.style.display = 'none';
               }
+            }
 
-              const badgeProcessed = cardItemClone.querySelector('.badge-card-processed');
-              const btnProcess = cardItemClone.querySelector('.btn-process-card');
-
-              if (isProcessed) {
-                if (badgeProcessed) badgeProcessed.style.display = 'inline';
-                if (btnProcess) btnProcess.style.display = 'none';
-              } else {
-                if (badgeProcessed) badgeProcessed.style.display = 'none';
-                if (btnProcess && amount > 0) {
-                  btnProcess.style.display = 'inline-block';
-                  btnProcess.addEventListener('click', () => {
-                    processCardBilling(card.id, amount, currentYear, currentMonth);
-                  });
-                } else if (btnProcess) {
-                  btnProcess.style.display = 'none';
-                }
-              }
-              cardBillingList.appendChild(cardItemClone);
-            });
+            cardBillingList.appendChild(cardItemClone);
+          });
         }
+      } else {
+        if (cardBillingSection) cardBillingSection.style.display = 'none';
+        if (noLinkedCards) noLinkedCards.style.display = 'block';
       }
 
-      // 2. 定期支払いの描画
-      const recurringSection = cardClone.querySelector('.recurring-section');
+      // 2. 定期支払いの計算・表示処理
+      const linkedRecurring = recurringPayments.filter(r => r.bank_account_id === bank.id);
+      const dueRecurring = linkedRecurring.filter(r => isRecurringDueThisMonth(r, today));
+
       if (dueRecurring.length > 0) {
+        const recurringSection = cardClone.querySelector('.recurring-section');
         const recurringList = cardClone.querySelector('.recurring-list');
         if (recurringSection) recurringSection.style.display = 'block';
 
         dueRecurring.forEach(r => {
           const recClone = tmplRecItem.content.cloneNode(true);
           const isProcessed = isRecurringProcessed(r.id, currentYear, currentMonth);
+
+          if (r.is_active) {
+            if (isProcessed) {
+              totalProcessed += r.amount;
+            } else {
+              totalUnprocessed += r.amount;
+            }
+          }
 
           const recNameEl = recClone.querySelector('.rec-name');
           if (recNameEl) recNameEl.textContent = r.name;
@@ -2513,49 +2443,41 @@ function renderBanks() {
               btnProcess.style.display = 'none';
             }
           }
+
           if (recurringList) recurringList.appendChild(recClone);
         });
       }
 
-      // 3. サマリーと残高充足判定のセット
-      const noLinkedCards = cardClone.querySelector('.no-linked-cards');
-      const summarySection = cardClone.querySelector('.billing-summary-section');
+      // 3. 今月サマリー ＆ 残高判定のセット
+      const grandTotal = totalUnprocessed + totalProcessed;
 
-      if (hasAnyPayment) {
-        if (noLinkedCards) noLinkedCards.style.display = 'none';
-        if (summarySection) summarySection.style.display = 'block';
+      const elTotalBilling = cardClone.querySelector('.total-billing-amount');
+      if (elTotalBilling) elTotalBilling.textContent = formatAmount(grandTotal);
 
-        const grandTotal = totalUnprocessed + totalProcessed;
-        const elTotalBilling = cardClone.querySelector('.total-billing-amount');
-        if (elTotalBilling) elTotalBilling.textContent = formatAmount(grandTotal);
+      const elUnprocessedTotal = cardClone.querySelector('.unprocessed-billing-amount');
+      const elProcessedTotal = cardClone.querySelector('.processed-billing-amount');
+      if (elUnprocessedTotal) elUnprocessedTotal.textContent = formatAmount(totalUnprocessed);
+      if (elProcessedTotal) elProcessedTotal.textContent = formatAmount(totalProcessed);
 
-        const elUnprocessedTotal = cardClone.querySelector('.unprocessed-billing-amount');
-        const elProcessedTotal = cardClone.querySelector('.processed-billing-amount');
-        if (elUnprocessedTotal) elUnprocessedTotal.textContent = formatAmount(totalUnprocessed);
-        if (elProcessedTotal) elProcessedTotal.textContent = formatAmount(totalProcessed);
+      const remaining = bank.balance - totalUnprocessed;
+      const isShort = remaining < 0;
 
-        const isShort = remaining < 0;
-        const statusBox = cardClone.querySelector('.status-box');
-        const statusLabel = cardClone.querySelector('.status-label');
-        const statusAmount = cardClone.querySelector('.status-amount');
+      const statusBox = cardClone.querySelector('.status-box');
+      const statusLabel = cardClone.querySelector('.status-label');
+      const statusAmount = cardClone.querySelector('.status-amount');
 
-        if (statusBox) {
-          statusBox.style.background = isShort ? 'var(--gray-200)' : 'var(--white)';
-          statusBox.style.boxShadow = 'var(--shadow)';
-
-          if (statusLabel) {
-            statusLabel.textContent = isShort ? '⚠️ 残高不足' : '✅ 残高充足';
-            statusLabel.style.color = isShort ? 'var(--danger)' : 'var(--success)';
-          }
-
-          if (statusAmount) {
-            statusAmount.textContent = `${isShort ? '-' : '+'}${formatAmount(Math.abs(remaining))}`;
-            statusAmount.style.color = isShort ? 'var(--danger)' : 'var(--success)';
-          }
+      if (statusBox) {
+        statusBox.style.background = isShort ? '#2d1a1a' : '#1a2d1a';
+        
+        if (statusLabel) {
+          statusLabel.textContent = isShort ? '⚠️ 残高不足' : '✅ 残高充足';
+          statusLabel.style.color = isShort ? 'var(--danger)' : 'var(--success)';
         }
-      } else {
-        if (noLinkedCards) noLinkedCards.style.display = 'block';
-        if (summarySection) summarySection.style.display = 'none';
+
+        if (statusAmount) {
+          statusAmount.textContent = `${isShort ? '-' : '+'}${formatAmount(Math.abs(remaining))}`;
+          statusAmount.style.color = isShort ? 'var(--danger)' : 'var(--success)';
+        }
       }
 
       if (listContainer) listContainer.appendChild(cardClone);
@@ -2898,6 +2820,23 @@ let searchState = {
 };
 
 
+  const SEARCH_TX_FIELDS = [
+  ['利用日',           (t) => t.used_date],
+  ['カード',           (t) => cards.find((c) => c.id === t.card_id)?.name || '（カード未設定）'],
+  ['金額',             (t) => t.amount != null ? formatAmount(t.amount) : ''],
+  ['購入先',           (t) => getShopName(t)],
+  ['カテゴリ',         (t) => getCategoryName(t)],
+  ['詳細',             (t) => t.detail],
+  ['引き落とし予定日', (t) => t.billing_date],
+  ['予約',             (t) => yesNo(t.is_reserved)],
+  ['確定済み',         (t) => yesNo(t.is_confirmed)],
+  ['ブックマーク',     (t) => yesNo(t.is_bookmarked)],
+  ['削除フラグ',       (t) => yesNo(t.is_deleted)],
+  ['作成日',           (t) => formatDateTime(t.created_at)],
+  ['更新日',           (t) => formatDateTime(t.updated_at)],
+  ['ID',               (t) => t.id],
+];
+
 function renderSearch() {
   const results = getSearchResults();
   // ★ 共通関数でソートを実行
@@ -3019,6 +2958,10 @@ function renderSearch() {
     },
   });
 
+
+
+  
+
   // ==========================================
   // 各種検索コントロールのイベント登録
   // ==========================================
@@ -3041,6 +2984,7 @@ function renderSearch() {
   // 3. 検索結果リストの表示
   const noDataEl = clone.querySelector('#search-results .no-data');
   const resultsList = clone.querySelector('#search-results .search-results-list');
+
 
   if (sortedResults.length === 0) {
     if (noDataEl) noDataEl.style.display = 'block';
@@ -3066,6 +3010,8 @@ function renderSearch() {
       const itemClone = tmplItem.content.cloneNode(true);
       const card = cards.find(c => c.id === tx.card_id);
       const itemEl = itemClone.querySelector('.transaction-item');
+      const detailEl = itemClone.querySelector('.search-detail');
+
 
       // 店舗名 
       itemClone.querySelector('.shop-name').textContent = (getShopName(tx) || '（購入先未設定）') + ' ';
@@ -3109,6 +3055,9 @@ function renderSearch() {
         detailEl.textContent = shortDetail;
         detailEl.style.display = 'block';
       }
+
+      //その他詳細
+      renderDetailRows(detailEl, tx, SEARCH_TX_FIELDS);
 
       // 金額
       itemClone.querySelector('.transaction-amount').textContent = formatAmount(tx.amount);
@@ -3298,6 +3247,11 @@ function updateSearch() {
           detailEl.style.display = 'block';
         }
 
+        const searchDetailEl = itemClone.querySelector('.search-detail');
+        renderDetailRows(searchDetailEl, tx, SEARCH_TX_FIELDS);
+
+
+
         itemClone.querySelector('.transaction-amount').textContent = formatAmount(tx.amount);
 
         itemEl.addEventListener('click', () => {
@@ -3402,11 +3356,75 @@ function renderDeleted() {
   const tmplDeleted = document.getElementById('tmpl-deleted');
   const clone = tmplDeleted.content.cloneNode(true);
 
-  // 描画直後に「カード」タブの内容を表示する既存処理
-  setTimeout(() => showDeletedTab('cards'), 0);
+  // タブ（カード / 利用データ）の切り替え
+  const tabCards = clone.querySelector('#btn-show-cards');
+  const tabTx = clone.querySelector('#btn-show-transactions');
+  if (tabCards) tabCards.addEventListener('click', () => showDeletedTab('cards'));
+  if (tabTx) tabTx.addEventListener('click', () => showDeletedTab('transactions'));
+
+  // 描画直後に、直前に開いていたタブの内容を表示する
+  setTimeout(() => showDeletedTab(deletedActiveTab), 0);
 
   return clone;
 }
+
+// ==================== 削除済み一覧：詳細表示 ====================
+// 日時（timestamptz）を「2026/11/19 14:30」の形にする
+function formatDateTime(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (isNaN(d)) return String(value);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+const yesNo = (v) => (v ? 'はい' : 'いいえ');
+
+// 項目名と、行から値を取り出す関数の一覧。ここに足せば、表示項目を増やせる
+const DELETED_CARD_FIELDS = [
+  ['カード名',       (c) => c.name],
+  ['ブランド',       (c) => c.brand],
+  ['締め日',         (c) => c.closing_day != null ? `${c.closing_day}日` : ''],
+  ['引き落とし日',   (c) => c.billing_day != null ? `${c.billing_day}日` : ''],
+  ['利用可能枠',     (c) => c.credit_limit != null ? formatAmount(c.credit_limit) : ''],
+  ['引き落とし口座', (c) => bankAccounts.find((b) => b.id === c.bank_account_id)?.name || c.bank_account_id || '未設定'],
+  ['削除フラグ',     (c) => yesNo(c.is_deleted)],
+  ['作成日',         (c) => formatDateTime(c.created_at)],
+  ['更新日',         (c) => formatDateTime(c.updated_at)],
+  ['ID',             (c) => c.id],
+];
+
+const DELETED_TX_FIELDS = [
+  ['利用日',           (t) => t.used_date],
+  ['カード',           (t) => cards.find((c) => c.id === t.card_id)?.name || `（削除済みカード）${t.card_id ?? ''}`],
+  ['金額',             (t) => t.amount != null ? formatAmount(t.amount) : ''],
+  ['購入先',           (t) => getShopName(t)],
+  ['カテゴリ',         (t) => getCategoryName(t)],
+  ['詳細',             (t) => t.detail],
+  ['引き落とし予定日', (t) => t.billing_date],
+  ['予約',             (t) => yesNo(t.is_reserved)],
+  ['確定済み',         (t) => yesNo(t.is_confirmed)],
+  ['ブックマーク',     (t) => yesNo(t.is_bookmarked)],
+  ['削除フラグ',       (t) => yesNo(t.is_deleted)],
+  ['作成日',           (t) => formatDateTime(t.created_at)],
+  ['更新日',           (t) => formatDateTime(t.updated_at)],
+  ['ID',               (t) => t.id],
+];
+
+// 行 row の項目を、container（<dl>）に 項目名/値 で並べる
+function renderDetailRows(container, row, fields) {
+  if (!container) return;
+  fields.forEach(([label, getValue]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    const v = getValue(row);
+    dd.textContent = (v === null || v === undefined || v === '') ? '—' : String(v);
+    container.append(dt, dd);
+  });
+}
+
+
 
 async function showDeletedTab(tab) {
   deletedActiveTab = tab;
@@ -3414,8 +3432,8 @@ async function showDeletedTab(tab) {
   if (!el) return;
 
   // タブボタンのアクティブ表示切り替え
-  const tabCards = document.getElementById('tab-cards');
-  const tabTx = document.getElementById('tab-transactions');
+  const tabCards = document.getElementById('btn-show-cards');
+  const tabTx = document.getElementById('btn-show-transactions');
   if (tabCards && tabTx) {
     tabCards.className = tab === 'cards' ? 'btn btn-primary' : 'btn btn-ghost';
     tabTx.className = tab === 'transactions' ? 'btn btn-primary' : 'btn btn-ghost';
@@ -3433,6 +3451,7 @@ async function showDeletedTab(tab) {
       data.forEach(card => {
         const itemClone = tmplCardItem.content.cloneNode(true);
 
+                renderDetailRows(itemClone.querySelector('.deleted-detail'), card, DELETED_CARD_FIELDS);   // ★追加
         itemClone.querySelector('.card-title').textContent = card.name;
         itemClone.querySelector('.btn-restore').addEventListener('click', () => {
           restoreCard(card.id);
@@ -3461,6 +3480,7 @@ async function showDeletedTab(tab) {
 
         itemClone.querySelector('.card-title').textContent = getShopName(tx) || '（購入先未設定）';
         itemClone.querySelector('.tx-amount').textContent = formatAmount(tx.amount);
+        renderDetailRows(itemClone.querySelector('.deleted-detail'), tx, DELETED_TX_FIELDS);       // ★追加
         itemClone.querySelector('.btn-restore').addEventListener('click', () => {
           restoreTransaction(tx.id);
         });
@@ -3477,6 +3497,91 @@ async function showDeletedTab(tab) {
       noDataEl.textContent = '削除済みデータはありません';
       el.appendChild(noDataEl);
     }
+  }
+}
+
+// ==================== 削除済みデータの復元・完全削除 ====================
+// 復元・削除のあとは、全データを読み込み直して、今開いているタブを描き直す
+async function refreshDeletedView() {
+  await loadData();
+  await showDeletedTab(deletedActiveTab);
+}
+
+async function restoreCard(id) {
+  try {
+    const { error } = await window._db.from('cards')
+      .update({ is_deleted: false, updated_at: new Date() })
+      .eq('id', id);
+    if (error) throw error;
+    showToast('✅ カードを復元しました');
+    await refreshDeletedView();
+  } catch (e) {
+    showToast('❌ 復元に失敗しました', 'error');
+    console.error(e);
+  }
+}
+
+async function permanentDeleteCard(id) {
+  try {
+    const { data: card } = await window._db.from('cards').select('name').eq('id', id).single();
+    const name = card?.name || 'このカード';
+
+    // 紐づく利用データ・引き落としログの件数（これらが残っているとカードだけは消せない）
+    const countOf = async (table) => {
+      const { count, error } = await window._db.from(table)
+        .select('id', { count: 'exact', head: true })
+        .eq('card_id', id);
+      if (error) throw error;
+      return count || 0;
+    };
+    const txCount = await countOf('transactions');
+    const logCount = await countOf('card_billing_logs');
+    const related = (txCount || logCount)
+      ? `\n紐づく利用データ ${txCount}件・引き落としログ ${logCount}件も一緒に削除されます。`
+      : '';
+
+    if (!confirm(`「${name}」を完全に削除しますか？${related}\nこの操作は元に戻せません。`)) return;
+
+    // 子（ログ・利用データ）→ 親（カード）の順に削除
+    for (const table of ['card_billing_logs', 'transactions']) {
+      const { error } = await window._db.from(table).delete().eq('card_id', id);
+      if (error) throw error;
+    }
+    const { error } = await window._db.from('cards').delete().eq('id', id);
+    if (error) throw error;
+
+    showToast('✅ 完全に削除しました');
+    await refreshDeletedView();
+  } catch (e) {
+    showToast('❌ 削除に失敗しました', 'error');
+    console.error(e);
+  }
+}
+
+async function restoreTransaction(id) {
+  try {
+    const { error } = await window._db.from('transactions')
+      .update({ is_deleted: false, updated_at: new Date() })
+      .eq('id', id);
+    if (error) throw error;
+    showToast('✅ 利用データを復元しました');
+    await refreshDeletedView();
+  } catch (e) {
+    showToast('❌ 復元に失敗しました', 'error');
+    console.error(e);
+  }
+}
+
+async function permanentDeleteTransaction(id) {
+  if (!confirm('この利用データを完全に削除しますか？\nこの操作は元に戻せません。')) return;
+  try {
+    const { error } = await window._db.from('transactions').delete().eq('id', id);
+    if (error) throw error;
+    showToast('✅ 完全に削除しました');
+    await refreshDeletedView();
+  } catch (e) {
+    showToast('❌ 削除に失敗しました', 'error');
+    console.error(e);
   }
 }
 
@@ -4175,6 +4280,10 @@ function renderNavSettings() {
 
   const bottomListContainer = clone.querySelector('.bottom-nav-list');
   const drawerListContainer = clone.querySelector('.drawer-nav-list');
+
+  // ナビ設定のリセットボタン
+  const resetNavBtn = clone.querySelector('#btn-reset-nav');
+  if (resetNavBtn) resetNavBtn.addEventListener('click', () => resetNavSettings());
 
   // 1. ボトムナビ一覧の動的生成
   const tmplBottomItem = document.getElementById('tmpl-nav-setting-bottom-item');
