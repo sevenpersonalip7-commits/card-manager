@@ -413,6 +413,23 @@
           <label class="form-label" for="rec-memo">メモ</label>
           <input class="form-input" id="rec-memo" placeholder="任意メモ">
         </div>
+        <div class="form-group">
+        <label class="form-label" for="rec-card">カード払い（指定すると明細に自動追加）</label>
+        <select class="form-input" id="rec-card">
+          <option value="">なし（口座引き落とし）</option>
+        </select>
+        <div id="rec-card-picker-slot"></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="rec-shop">購入先（自動追加時）</label>
+        <input class="form-input" id="rec-shop" type="text" placeholder="例：Netflix, Amazon Prime">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="rec-category">カテゴリ（自動追加時）</label>
+        <input class="form-input" id="rec-category" type="text" placeholder="例：サブスク">
+      </div>
+      <div id="rec-chips-slot" class="chip-group"></div>
+      <input id="rec-auto-generate" type="checkbox" class="hidden">
         <div class="form-group form-group-check">
           <input type="checkbox" id="rec-active">
           <label for="rec-active" class="form-label">有効（オン）</label>

@@ -326,21 +326,25 @@ body {
 }
 .form-hint { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
 
+/* 1. 入力欄のフォントサイズを 16px にする（iOSの自動ズーム防止） */
 .form-input,
 .form-inputd {
   box-sizing: border-box;
   display: block;
   width: 100%;
+  max-width: 100%; /* 追加 */
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-size: 15px;
+  font-size: 16px; /* 15px → 16px に変更 */
   background: var(--surface);
   color: var(--text);
   -webkit-appearance: none;
   appearance: none;
 }
+
+
 input[type="date"].form-input,
 input[type="date"].form-inputd { min-height: 44px; }
 .form-input:focus { outline: none; border-color: var(--primary); }
@@ -359,6 +363,7 @@ input[type="date"].form-inputd { min-height: 44px; }
   overscroll-behavior: contain;
 }
 
+/* 2. モーダル自体の横スクロールを禁止する */
 .modal {
   background: var(--surface);
   color: var(--text);
@@ -368,6 +373,7 @@ input[type="date"].form-inputd { min-height: 44px; }
   max-width: 600px;
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-x: hidden; /* 追加 */
   overscroll-behavior: contain;
 }
 
@@ -741,9 +747,12 @@ input[type="date"].form-inputd { min-height: 44px; }
 /* ==========================================
    モーダル内コントロール（カードピッカー・チップ）
    ========================================== */
+/* 3. カードピッカーの幅を親要素に収める */
 .card-picker {
   display: flex;
   gap: 8px;
+  width: 100%;      /* 追加 */
+  max-width: 100%;  /* 追加 */
   overflow-x: auto;
   padding: 4px 2px 8px;
   scrollbar-width: thin;
@@ -843,16 +852,16 @@ input[type="date"].form-inputd { min-height: 44px; }
   padding: 8px 0 0;
 }
 
-/* モーダル内で使われる .form-control を .form-input と揃える */
 .modal .form-control {
   box-sizing: border-box;
   display: block;
   width: 100%;
+  max-width: 100%; /* 追加 */
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-size: 15px;
+  font-size: 16px; /* 15px → 16px に変更 */
   background: var(--surface);
   color: var(--text);
 }
@@ -962,4 +971,15 @@ input[type="date"].form-inputd { min-height: 44px; }
 .monthly-picker-grid .monthly-picker-btn {
   width: 100%;
   text-align: center;
+}
+
+.modal .form-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.modal .card-picker {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }

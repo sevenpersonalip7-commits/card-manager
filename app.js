@@ -1772,6 +1772,7 @@ function showRecurringModal(r) {
   const activeCheck = clone.querySelector('#rec-active');
   activeCheck.checked = r?.is_active !== false;
 
+  // 引き落とし口座セレクト
   const selectBank = clone.querySelector('#rec-bank');
   bankAccounts.forEach((b) => {
     const optClone = tmplOpt.content.cloneNode(true);
@@ -1782,74 +1783,65 @@ function showRecurringModal(r) {
     selectBank.appendChild(optClone);
   });
 
-  const extraWrap = document.createElement('div');
-  extraWrap.className = 'mt-8';
-  extraWrap.innerHTML = `
-    <div class="form-group">
-      <label for="rec-card">カード払い（指定すると明細に自動追加）</label>
-      <select id="rec-card" class="form-control">
-        <option value="">なし（口座引き落とし）</option>
-      </select>
-    </div>
-    <div class="form-group">
-      <label for="rec-shop">購入先（自動追加時）</label>
-      <input id="rec-shop" type="text" class="form-control" placeholder="例：Netflix, Amazon Prime">
-    </div>
-    <div class="form-group">
-      <label for="rec-category">カテゴリ（自動追加時）</label>
-      <input id="rec-category" type="text" class="form-control" placeholder="例：サブスク">
-    </div>
-    <div id="rec-chips-slot" class="chip-group"></div>
-    <input id="rec-auto-generate" type="checkbox" class="hidden">
-  `;
+  // カード払いセレクト＋カードピッカー（テンプレート側のスロットに描画）
+  const selectCard = clone.querySelector('#rec-card');
+  if (selectCard) {
+    cards.forEach((c) => {
+      const optClone = tmplOpt.content.cloneNode(true);
+      const opt = optClone.querySelector('option');
+      opt.value = c.id;
+      opt.textContent = c.name || '';
+      if (r?.card_id === c.id) opt.selected = true;
+      selectCard.appendChild(optClone);
+    });
+    selectCard.classList.add('hidden');
 
-  const activeLabel = activeCheck?.closest('label') || activeCheck;
-  if (activeLabel && activeLabel.parentNode) {
-    activeLabel.parentNode.insertBefore(extraWrap, activeLabel);
-    activeCheck.classList.add('hidden');
-    activeLabel.classList.add('hidden');
+    const cardPickerSlot = clone.querySelector('#rec-card-picker-slot');
+    if (cardPickerSlot) {
+      const cardPicker = createCardPicker({
+        cardsList: cards,
+        value: r?.card_id || '',
+        allowAll: true,
+        allLabel: '口座引き落とし',
+        onChange: (cardId) => { selectCard.value = cardId; },
+      });
+      cardPickerSlot.replaceChildren(cardPicker.el);
+    }
   }
 
-  const selectCard = extraWrap.querySelector('#rec-card');
-  cards.forEach((c) => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = c.name || '';
-    if (r?.card_id === c.id) opt.selected = true;
-    selectCard.appendChild(opt);
-  });
+  // 購入先・カテゴリ（自動追加時）
+  const shopInput = clone.querySelector('#rec-shop');
+  if (shopInput) {
+    shopInput.value = r?.shop_id ? (shopById.get(r.shop_id)?.name || '') : '';
+  }
+  const categoryInput = clone.querySelector('#rec-category');
+  if (categoryInput) {
+    categoryInput.value = r?.category_id ? (categoryById.get(r.category_id)?.name || '') : '';
+  }
 
-  selectCard.classList.add('hidden');
-  const cardPicker = createCardPicker({
-    cardsList: cards,
-    value: r?.card_id || '',
-    allowAll: true,
-    allLabel: '口座引き落とし',
-    onChange: (cardId) => { selectCard.value = cardId; },
-  });
-  selectCard.parentNode.insertBefore(cardPicker.el, selectCard.nextSibling);
+  // 有効・自動起票トグルチップ
+  const autoGenCheck = clone.querySelector('#rec-auto-generate');
+  const isAutoGen = r?.auto_generate !== false;
+  if (autoGenCheck) autoGenCheck.checked = isAutoGen;
 
-  extraWrap.querySelector('#rec-shop').value = r?.shop_id ? (shopById.get(r.shop_id)?.name || '') : '';
-  extraWrap.querySelector('#rec-category').value = r?.category_id ? (categoryById.get(r.category_id)?.name || '') : '';
+  const chipsSlot = clone.querySelector('#rec-chips-slot');
+  if (chipsSlot) {
+    const activeChip = createToggleChip({
+      activeLabel: '✅ 有効（ON）',
+      inactiveLabel: '⏸ 停止中（OFF）',
+      checked: r?.is_active !== false,
+      onChange: (v) => { if (activeCheck) activeCheck.checked = v; },
+    });
+    const autoGenChip = createToggleChip({
+      activeLabel: '🔄 自動起票 ON',
+      inactiveLabel: '🔄 自動起票 OFF',
+      checked: isAutoGen,
+      onChange: (v) => { if (autoGenCheck) autoGenCheck.checked = v; },
+    });
+    chipsSlot.replaceChildren(activeChip.el, autoGenChip.el);
+  }
 
-  const autoGenCheck = extraWrap.querySelector('#rec-auto-generate');
-  autoGenCheck.checked = r?.auto_generate !== false;
-
-  const chipsSlot = extraWrap.querySelector('#rec-chips-slot');
-  const activeChip = createToggleChip({
-    activeLabel: '✅ 有効（ON）',
-    inactiveLabel: '⏸ 停止中（OFF）',
-    checked: r?.is_active !== false,
-    onChange: (v) => { activeCheck.checked = v; },
-  });
-  const autoGenChip = createToggleChip({
-    activeLabel: '🔄 自動起票 ON',
-    inactiveLabel: '🔄 自動起票 OFF',
-    checked: r?.auto_generate !== false,
-    onChange: (v) => { autoGenCheck.checked = v; },
-  });
-  chipsSlot.append(activeChip.el, autoGenChip.el);
-
+  // 頻度セレクト
   const selectFreq = clone.querySelector('#rec-frequency');
   Object.entries(FREQUENCY_LABELS).forEach(([val, label]) => {
     const optClone = tmplOpt.content.cloneNode(true);
@@ -1860,6 +1852,7 @@ function showRecurringModal(r) {
     selectFreq.appendChild(optClone);
   });
 
+  // 削除チップ（編集時のみ）
   const deleteWrap = clone.querySelector('.delete-check');
   const deleteCheck = clone.querySelector('#rec-delete');
   if (isEdit && deleteWrap && deleteCheck) {
@@ -1883,59 +1876,6 @@ function showRecurringModal(r) {
   closeModal();
   document.body.appendChild(clone);
   document.body.style.overflow = 'hidden';
-}
-
-async function saveRecurring(id) {
-  const btnEl = document.querySelector('.btn-save');
-  await withSaveGuard(btnEl, async () => {
-    const cur = id ? recurringPayments.find((x) => x.id === id) : null;
-    const shopName = document.getElementById('rec-shop')?.value.trim() || '';
-    const categoryName = document.getElementById('rec-category')?.value.trim() || '';
-    const cardId = document.getElementById('rec-card')?.value || null;
-    const bankId = document.getElementById('rec-bank')?.value || null;
-
-    const shop_id = await resolveMasterId('shops', shops, shopName, cur?.shop_id);
-    const category_id = await resolveMasterId('categories', categories, categoryName, cur?.category_id);
-
-    const payload = {
-      name: document.getElementById('rec-name').value.trim(),
-      amount: parseInt(document.getElementById('rec-amount').value, 10),
-      bank_account_id: cardId ? null : bankId,
-      card_id: cardId,
-      shop_id,
-      category_id,
-      auto_generate: document.getElementById('rec-auto-generate')?.checked !== false,
-      billing_day: parseInt(document.getElementById('rec-day').value, 10),
-      frequency: document.getElementById('rec-frequency').value,
-      start_date: document.getElementById('rec-start').value,
-      memo: document.getElementById('rec-memo').value.trim(),
-      is_active: document.getElementById('rec-active').checked,
-    };
-    const is_deleted = document.getElementById('rec-delete')?.checked || false;
-
-    if (!payload.name || Number.isNaN(payload.amount) || !payload.billing_day || !payload.frequency || !payload.start_date) {
-      alert('必須項目を入力してください');
-      return;
-    }
-
-    try {
-      if (id) {
-        const { error } = await window._db.from('recurring_payments')
-          .update({ ...payload, is_deleted, updated_at: new Date() }).eq('id', id);
-        if (error) throw error;
-      } else {
-        const { error } = await window._db.from('recurring_payments').insert(payload);
-        if (error) throw error;
-      }
-      closeModal();
-      await loadData();
-      renderPage();
-      showToast('✅ 保存しました');
-    } catch (e) {
-      showToast('❌ 保存に失敗しました', 'error');
-      console.error(e);
-    }
-  });
 }
 
 // ============================================================================
