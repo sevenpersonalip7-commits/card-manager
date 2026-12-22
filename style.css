@@ -736,3 +736,213 @@ input[type="date"].form-inputd { min-height: 44px; }
 .nav-setting-item-actions { display: flex; gap: 4px; }
 .btn-up, .btn-down { padding: 4px 8px; font-size: 12px; }
 #btn-reset-nav { margin-top: 16px; }
+
+
+/* ==========================================
+   モーダル内コントロール（カードピッカー・チップ）
+   ========================================== */
+.card-picker {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.card-picker-btn {
+  flex: 0 0 auto;
+  min-width: 124px;
+  max-width: 190px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.card-picker-btn.is-active {
+  border: 2px solid var(--primary);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.card-picker-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card-picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-picker-check {
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.card-picker-btn.is-active .card-picker-check {
+  opacity: 1;
+}
+
+.card-picker-meta {
+  font-size: 11px;
+  margin-top: 2px;
+  opacity: 0.8;
+}
+
+/* トグルチップ（確定/ブクマ/有効/自動起票/削除など） */
+.chip-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.toggle-chip.is-active {
+  border: 1.5px solid var(--primary);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.toggle-chip--danger.is-active {
+  border: 1.5px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* 削除チップを置くときの .delete-check 調整 */
+.delete-check:has(.toggle-chip) {
+  background: transparent;
+  padding: 8px 0 0;
+}
+
+/* モーダル内で使われる .form-control を .form-input と揃える */
+.modal .form-control {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 15px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.modal .chip-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.modal .chip-group .toggle-chip {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.modal .delete-check:has(.toggle-chip) {
+  background: transparent;
+  padding: 8px 0 0;
+}
+
+.modal .delete-check input[type="checkbox"] {
+  display: none;
+}
+.modal .chip-group ~ label:has(input[type="checkbox"]),
+.modal .chip-group ~ .checkbox-row,
+.modal .delete-check input[type="checkbox"] {
+  display: none;
+}
+
+/* ==========================================
+   検索チップ・ホーム月別ピッカー
+   ========================================== */
+.search-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+
+.monthly-picker-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px;
+  margin-top: 8px;
+}
+
+.monthly-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.monthly-picker-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.monthly-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.monthly-picker-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.monthly-picker-btn.is-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.monthly-picker-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
