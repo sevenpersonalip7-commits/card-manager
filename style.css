@@ -891,9 +891,15 @@ input[type="date"].form-inputd { min-height: 44px; }
 .search-chip-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
   margin: 8px 0 12px;
+}
+
+.search-chip-bar .toggle-chip {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .monthly-picker-panel {
@@ -945,4 +951,15 @@ input[type="date"].form-inputd { min-height: 44px; }
 .monthly-picker-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.monthly-picker-header .monthly-picker-btn {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.monthly-picker-grid .monthly-picker-btn {
+  width: 100%;
+  text-align: center;
 }

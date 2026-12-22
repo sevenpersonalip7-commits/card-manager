@@ -7,7 +7,6 @@ let collapsedCards = {};
 let collapsedYears = {};
 let isCategoryChartCollapsed = true;
 let isHomeMonthlyPickerOpen = false;
-let homeMonthlyPickerMode = 'window'; // 'window' (前後6ヶ月) | 'all' (全期間)
 
 let cards = [];
 let transactions = [];
@@ -73,6 +72,10 @@ function formatYearMonth(date) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月`;
 }
 
+function toYearMonthKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
 function isSameMonth(date1, date2) {
   return date1.getFullYear() === date2.getFullYear() && date1.getMonth() === date2.getMonth();
 }
@@ -121,7 +124,7 @@ function createToggleChip({ label, activeLabel, inactiveLabel, checked, danger =
 
   const paint = () => {
     btn.setAttribute('aria-pressed', String(state));
-    btn.textContent = state ? (activeLabel ?? label) : (inactiveLabel ?? label);
+    btn.textContent = state ? (activeLabel ?? label ?? 'ON') : (inactiveLabel ?? label ?? 'OFF');
     btn.classList.toggle('is-active', state);
   };
 
@@ -150,14 +153,14 @@ function createCardPicker({ cardsList, value, allowAll = false, allLabel = 'す�
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'card-picker-btn';
-    btn.dataset.cardId = id;
+    btn.dataset.cardId = String(id ?? '');
 
     const top = document.createElement('div');
     top.className = 'card-picker-top';
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'card-picker-name';
-    nameSpan.textContent = title;
+    nameSpan.textContent = String(title ?? '');
 
     const checkSpan = document.createElement('span');
     checkSpan.className = 'card-picker-check';
@@ -169,12 +172,12 @@ function createCardPicker({ cardsList, value, allowAll = false, allLabel = 'す�
     if (meta) {
       const sub = document.createElement('div');
       sub.className = 'card-picker-meta';
-      sub.textContent = meta;
+      sub.textContent = String(meta);
       btn.appendChild(sub);
     }
 
     btn.addEventListener('click', () => {
-      current = id;
+      current = String(id ?? '');
       syncStyles();
       if (onChange) onChange(current);
     });
@@ -196,7 +199,7 @@ function createCardPicker({ cardsList, value, allowAll = false, allLabel = 'す�
   }
 
   cardsList.forEach((c) => {
-    makeCardBtn(c.id, c.name, `${c.brand || ''} 締${c.closing_day}/払${c.billing_day}`);
+    makeCardBtn(c.id, c.name || '名称未設定', `${c.brand || ''} 締${c.closing_day ?? '-'}/払${c.billing_day ?? '-'}`);
   });
 
   syncStyles();
@@ -204,7 +207,7 @@ function createCardPicker({ cardsList, value, allowAll = false, allLabel = 'す�
   return {
     el: wrap,
     getValue: () => current,
-    setValue: (v) => { current = v || ''; syncStyles(); },
+    setValue: (v) => { current = v ? String(v) : ''; syncStyles(); },
   };
 }
 
@@ -1075,148 +1078,71 @@ function buildMonthlyTotalsMap() {
     .sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-function buildMonthlyWindowEntries(centerDate, backMonths = 6, aheadMonths = 6) {
-  const entries = [];
-  for (let offset = -backMonths; offset <= aheadMonths; offset++) {
-    const d = new Date(centerDate.getFullYear(), centerDate.getMonth() + offset, 1);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    entries.push([key, calcMonthSummary(d)]);
-  }
-  return entries;
-}
+function renderHomeMonthlyPickerPanel(container, currentYearMonth, onSelect) {
+  if (!container) return;
 
-function renderHomeMonthlyPickerPanel() {
-  const entries = homeMonthlyPickerMode === 'all'
-    ? buildMonthlyTotalsMap()
-    : buildMonthlyWindowEntries(currentMonth, 6, 6);
+  container.innerHTML = '';
+  container.className = 'monthly-picker-panel';
 
-  const panel = document.createElement('div');
-  panel.className = 'card';
-  panel.style.marginTop = '8px';
-  panel.style.marginBottom = '12px';
-  panel.style.padding = '12px';
+  const parsed = /^(\d{4})-(\d{2})$/.exec(currentYearMonth || '');
+  const now = new Date();
+  let viewYear = parsed ? Number(parsed[1]) : now.getFullYear();
+  const activeYm = currentYearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   const header = document.createElement('div');
-  header.style.display = 'flex';
-  header.style.justifyContent = 'space-between';
-  header.style.alignItems = 'center';
-  header.style.gap = '8px';
-  header.style.marginBottom = '8px';
-  header.style.flexWrap = 'wrap';
+  header.className = 'monthly-picker-header';
+
+  const prevYearBtn = document.createElement('button');
+  prevYearBtn.type = 'button';
+  prevYearBtn.className = 'monthly-picker-btn';
+  prevYearBtn.textContent = '‹ 前年';
 
   const title = document.createElement('div');
-  title.textContent = homeMonthlyPickerMode === 'all'
-    ? '月別引き落とし金額（全期間）'
-    : '月別引き落とし金額（前後6ヶ月）';
-  title.style.fontWeight = '500';
-  title.style.fontSize = '13px';
+  title.className = 'monthly-picker-title';
 
-  const actions = document.createElement('div');
-  actions.style.display = 'flex';
-  actions.style.gap = '6px';
+  const nextYearBtn = document.createElement('button');
+  nextYearBtn.type = 'button';
+  nextYearBtn.className = 'monthly-picker-btn';
+  nextYearBtn.textContent = '翌年 ›';
 
-  const modeBtn = document.createElement('button');
-  modeBtn.type = 'button';
-  modeBtn.className = 'btn btn-ghost';
-  modeBtn.textContent = homeMonthlyPickerMode === 'all' ? '前後6ヶ月' : '全期間';
-  modeBtn.style.padding = '4px 8px';
-  modeBtn.style.fontSize = '12px';
-  modeBtn.addEventListener('click', () => {
-    homeMonthlyPickerMode = homeMonthlyPickerMode === 'all' ? 'window' : 'all';
-    renderPage();
-  });
-
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'btn btn-ghost';
-  closeBtn.textContent = '閉じる';
-  closeBtn.style.padding = '4px 8px';
-  closeBtn.style.fontSize = '12px';
-  closeBtn.addEventListener('click', () => {
-    isHomeMonthlyPickerOpen = false;
-    renderPage();
-  });
-
-  actions.append(modeBtn, closeBtn);
-  header.append(title, actions);
-  panel.appendChild(header);
-
-  if (entries.length === 0) {
-    const empty = document.createElement('div');
-    empty.textContent = '月別データがありません';
-    empty.style.color = 'var(--text-muted)';
-    empty.style.fontSize = '13px';
-    panel.appendChild(empty);
-    return panel;
-  }
-
-  const maxTotal = Math.max(...entries.map(([, v]) => v.total), 1);
   const grid = document.createElement('div');
-  grid.style.display = 'flex';
-  grid.style.overflowX = 'auto';
-  grid.style.gap = '8px';
-  grid.style.paddingBottom = '4px';
+  grid.className = 'monthly-picker-grid';
 
-  let selectedBtn = null;
+  const paintYear = () => {
+    title.textContent = `${viewYear}年`;
+    grid.innerHTML = '';
 
-  entries.forEach(([key, val]) => {
-    const [y, m] = key.split('-').map(Number);
-    const isSelected = currentMonth.getFullYear() === y && currentMonth.getMonth() + 1 === m;
+    for (let m = 1; m <= 12; m += 1) {
+      const mm = String(m).padStart(2, '0');
+      const ym = `${viewYear}-${mm}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'monthly-picker-btn';
+      btn.textContent = `${m}月`;
+      btn.setAttribute('aria-pressed', String(ym === activeYm));
+      btn.classList.toggle('is-active', ym === activeYm);
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.style.flex = '0 0 132px';
-    btn.style.textAlign = 'left';
-    btn.style.padding = '8px 10px';
-    btn.style.borderRadius = '10px';
-    btn.style.border = isSelected ? '1.5px solid var(--primary)' : '1px solid var(--border, rgba(128,128,128,0.25))';
-    btn.style.background = isSelected ? 'var(--surface-muted)' : 'transparent';
-    btn.style.color = 'var(--text)';
-    btn.style.cursor = 'pointer';
+      btn.addEventListener('click', () => {
+        if (typeof onSelect === 'function') onSelect(ym);
+      });
 
-    if (isSelected) selectedBtn = btn;
+      grid.appendChild(btn);
+    }
+  };
 
-    const label = document.createElement('div');
-    label.textContent = `${y}年${m}月`;
-    label.style.fontSize = '12px';
-    label.style.color = 'var(--text-muted)';
-
-    const amount = document.createElement('div');
-    amount.textContent = formatAmount(val.total);
-    amount.style.fontSize = '14px';
-    amount.style.fontWeight = '500';
-    amount.style.marginTop = '2px';
-
-    const barTrack = document.createElement('div');
-    barTrack.style.height = '4px';
-    barTrack.style.borderRadius = '99px';
-    barTrack.style.background = 'rgba(128,128,128,0.2)';
-    barTrack.style.marginTop = '6px';
-    barTrack.style.overflow = 'hidden';
-
-    const barFill = document.createElement('div');
-    barFill.style.height = '100%';
-    barFill.style.width = `${Math.round((val.total / maxTotal) * 100)}%`;
-    barFill.style.background = isSelected ? 'var(--primary)' : 'var(--primary-light)';
-    barTrack.appendChild(barFill);
-
-    btn.append(label, amount, barTrack);
-    btn.addEventListener('click', () => {
-      currentMonth = new Date(y, m - 1, 1);
-      renderPage();
-    });
-    grid.appendChild(btn);
+  prevYearBtn.addEventListener('click', () => {
+    viewYear -= 1;
+    paintYear();
   });
 
-  panel.appendChild(grid);
+  nextYearBtn.addEventListener('click', () => {
+    viewYear += 1;
+    paintYear();
+  });
 
-  if (selectedBtn) {
-    setTimeout(() => {
-      selectedBtn.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
-    }, 0);
-  }
-
-  return panel;
+  header.append(prevYearBtn, title, nextYearBtn);
+  container.append(header, grid);
+  paintYear();
 }
 
 function renderHome() {
@@ -1260,7 +1186,7 @@ function renderHome() {
         if (homeSortKey === 'amount') cmp = a.total - b.total;
         else if (homeSortKey === 'dueDate') cmp = a.rawBillingDate - b.rawBillingDate;
         else if (homeSortKey === 'count') cmp = a.transactions.length - b.transactions.length;
-        else cmp = a.card.name.localeCompare(b.card.name, 'ja');
+        else cmp = (a.card.name || '').localeCompare(b.card.name || '', 'ja');
         return homeSortOrder === 'asc' ? cmp : -cmp;
       });
 
@@ -1317,7 +1243,14 @@ function renderHome() {
   const rootDiv = clone.firstElementChild;
   const summaryCard = rootDiv.querySelector('.card');
   if (isHomeMonthlyPickerOpen) {
-    summaryCard.after(renderHomeMonthlyPickerPanel());
+    const pickerPanel = document.createElement('div');
+    renderHomeMonthlyPickerPanel(pickerPanel, toYearMonthKey(currentMonth), (ym) => {
+      const [y, m] = ym.split('-').map(Number);
+      currentMonth = new Date(y, m - 1, 1);
+      isHomeMonthlyPickerOpen = false;
+      renderPage();
+    });
+    summaryCard.after(pickerPanel);
   }
 
   if (accountGroups.length > 0) {
@@ -1371,7 +1304,7 @@ function renderHome() {
 
     accIcon.classList.add(isAccountCollapsed ? 'ph-caret-right' : 'ph-caret-down');
     accBody.style.display = isAccountCollapsed ? 'none' : 'block';
-    accountClone.querySelector('.account-name').textContent = `🏦 ${ag.account.name}`;
+    accountClone.querySelector('.account-name').textContent = `🏦 ${ag.account.name || ''}`;
     accountClone.querySelector('.account-total-amount').textContent = formatAmount(ag.accountTotal);
 
     accHeader.addEventListener('click', () => {
@@ -1384,8 +1317,8 @@ function renderHome() {
 
     ag.recurring.forEach((rec) => {
       const recClone = tmplRecItem.content.cloneNode(true);
-      recClone.querySelector('.rec-name').textContent = rec.name;
-      recClone.querySelector('.rec-meta').textContent = `${rec.billing_day}日 ${FREQUENCY_LABELS[rec.frequency]}`;
+      recClone.querySelector('.rec-name').textContent = rec.name || '';
+      recClone.querySelector('.rec-meta').textContent = `${rec.billing_day}日 ${FREQUENCY_LABELS[rec.frequency] || ''}`;
       recClone.querySelector('.rec-amount').textContent = formatAmount(rec.amount);
       accBody.appendChild(recClone);
     });
@@ -1399,7 +1332,7 @@ function renderHome() {
 
       icon.classList.add(isCollapsed ? 'ph-caret-right' : 'ph-caret-down');
       groupBody.style.display = isCollapsed ? 'none' : 'block';
-      cardGroupClone.querySelector('.card-name').textContent = g.card.name;
+      cardGroupClone.querySelector('.card-name').textContent = g.card.name || '';
       cardGroupClone.querySelector('.card-date').textContent = g.billingDate;
       cardGroupClone.querySelector('.card-count').textContent = `(${g.transactions.length}件)`;
       cardGroupClone.querySelector('.card-total-amount').textContent = formatAmount(g.total);
@@ -1757,8 +1690,8 @@ function renderCards() {
   const tmplItem = document.getElementById('tmpl-card-item');
   cards.forEach((card) => {
     const itemClone = tmplItem.content.cloneNode(true);
-    itemClone.querySelector('.card-name').textContent = card.name;
-    itemClone.querySelector('.card-meta').textContent = `${card.brand} 締め日:${card.closing_day}日 引き落とし:${card.billing_day}日`;
+    itemClone.querySelector('.card-name').textContent = card.name || '';
+    itemClone.querySelector('.card-meta').textContent = `${card.brand || ''} 締め日:${card.closing_day}日 引き落とし:${card.billing_day}日`;
     itemClone.querySelector('.card-limit').textContent = formatAmount(card.credit_limit);
     itemClone.querySelector('.transaction-item').addEventListener('click', () => showCardModal(card));
     container.appendChild(itemClone);
@@ -1795,7 +1728,7 @@ function renderRecurring() {
     const itemClone = tmplItem.content.cloneNode(true);
     itemClone.querySelector('.recurring-card').style.opacity = r.is_active ? '1' : '0.6';
     itemClone.querySelector('.recurring-info').addEventListener('click', () => showRecurringModal(r));
-    itemClone.querySelector('.recurring-name').textContent = r.name;
+    itemClone.querySelector('.recurring-name').textContent = r.name || '';
     itemClone.querySelector('.recurring-amount').textContent = formatAmount(r.amount);
 
     const payLabel = isCardRec ? `💳 ${card?.name || 'カード未設定'}（自動追加）` : (bank?.name || '口座未設定');
@@ -1830,21 +1763,21 @@ function showRecurringModal(r) {
   const tmplOpt = document.getElementById('tmpl-option');
 
   clone.querySelector('.modal-title').textContent = isEdit ? '定期支払い編集' : '定期支払い追加';
-  clone.getElementById('rec-name').value = r?.name || '';
-  clone.getElementById('rec-amount').value = r?.amount || '';
-  clone.getElementById('rec-day').value = r?.billing_day || '';
-  clone.getElementById('rec-start').value = r?.start_date || getTodayString();
-  clone.getElementById('rec-memo').value = r?.memo || '';
+  clone.querySelector('#rec-name').value = r?.name || '';
+  clone.querySelector('#rec-amount').value = r?.amount ?? '';
+  clone.querySelector('#rec-day').value = r?.billing_day ?? '';
+  clone.querySelector('#rec-start').value = r?.start_date || getTodayString();
+  clone.querySelector('#rec-memo').value = r?.memo || '';
 
-  const activeCheck = clone.getElementById('rec-active');
+  const activeCheck = clone.querySelector('#rec-active');
   activeCheck.checked = r?.is_active !== false;
 
-  const selectBank = clone.getElementById('rec-bank');
+  const selectBank = clone.querySelector('#rec-bank');
   bankAccounts.forEach((b) => {
     const optClone = tmplOpt.content.cloneNode(true);
     const opt = optClone.querySelector('option');
     opt.value = b.id;
-    opt.textContent = b.name;
+    opt.textContent = b.name || '';
     if (r?.bank_account_id === b.id) opt.selected = true;
     selectBank.appendChild(optClone);
   });
@@ -1881,7 +1814,7 @@ function showRecurringModal(r) {
   cards.forEach((c) => {
     const opt = document.createElement('option');
     opt.value = c.id;
-    opt.textContent = c.name;
+    opt.textContent = c.name || '';
     if (r?.card_id === c.id) opt.selected = true;
     selectCard.appendChild(opt);
   });
@@ -1917,18 +1850,18 @@ function showRecurringModal(r) {
   });
   chipsSlot.append(activeChip.el, autoGenChip.el);
 
-  const selectFreq = clone.getElementById('rec-frequency');
+  const selectFreq = clone.querySelector('#rec-frequency');
   Object.entries(FREQUENCY_LABELS).forEach(([val, label]) => {
     const optClone = tmplOpt.content.cloneNode(true);
     const opt = optClone.querySelector('option');
     opt.value = val;
-    opt.textContent = label;
+    opt.textContent = label || '';
     if (r?.frequency === val) opt.selected = true;
     selectFreq.appendChild(optClone);
   });
 
   const deleteWrap = clone.querySelector('.delete-check');
-  const deleteCheck = clone.getElementById('rec-delete');
+  const deleteCheck = clone.querySelector('#rec-delete');
   if (isEdit && deleteWrap && deleteCheck) {
     deleteWrap.style.display = 'block';
     deleteCheck.checked = false;
@@ -2084,7 +2017,7 @@ function renderBanks() {
     let cmp = 0;
     if (bankSortKey === 'balance') cmp = a.bank.balance - b.bank.balance;
     else if (bankSortKey === 'shortage') cmp = a.remaining - b.remaining;
-    else cmp = a.bank.name.localeCompare(b.bank.name, 'ja');
+    else cmp = (a.bank.name || '').localeCompare(b.bank.name || '', 'ja');
     return bankSortOrder === 'asc' ? cmp : -cmp;
   });
 
@@ -2095,7 +2028,7 @@ function renderBanks() {
 
   bankSummaries.forEach(({ bank, cardBillingData, dueRecurring, totalUnprocessed, totalProcessed, grandTotal, remaining }) => {
     const cardClone = tmplCard.content.cloneNode(true);
-    cardClone.querySelector('.bank-name').textContent = bank.name;
+    cardClone.querySelector('.bank-name').textContent = bank.name || '';
     cardClone.querySelector('.bank-balance').textContent = formatAmount(bank.balance);
     cardClone.querySelector('.btn-edit-bank').addEventListener('click', (e) => {
       e.preventDefault();
@@ -2111,8 +2044,8 @@ function renderBanks() {
       const recList = cardClone.querySelector('.recurring-list');
       dueRecurring.forEach(({ r, isProcessed }) => {
         const recClone = tmplRecItem.content.cloneNode(true);
-        recClone.querySelector('.rec-name').textContent = r.name;
-        recClone.querySelector('.rec-meta').textContent = `${r.billing_day}日 ${FREQUENCY_LABELS[r.frequency]}`;
+        recClone.querySelector('.rec-name').textContent = r.name || '';
+        recClone.querySelector('.rec-meta').textContent = `${r.billing_day}日 ${FREQUENCY_LABELS[r.frequency] || ''}`;
         if (!r.is_active) recClone.querySelector('.badge-off').style.display = 'inline';
         if (isProcessed) recClone.querySelector('.badge-processed').style.display = 'inline';
 
@@ -2134,7 +2067,7 @@ function renderBanks() {
       const billingList = cardClone.querySelector('.card-billing-list');
       cardBillingData.forEach(({ card, amount, billingDay, isProcessed }) => {
         const itemClone = tmplCardItem.content.cloneNode(true);
-        itemClone.querySelector('.card-name').textContent = card.name;
+        itemClone.querySelector('.card-name').textContent = card.name || '';
         itemClone.querySelector('.billing-date-text').textContent = `${currentMonthNum}/${String(billingDay).padStart(2, '0')}引き落とし`;
         if (isProcessed) itemClone.querySelector('.badge-card-processed').style.display = 'inline';
 
@@ -2185,7 +2118,7 @@ function showBankModal(bank) {
   clone.querySelector('#bank-balance').value = bank?.balance ?? '';
 
   const deleteWrap = clone.querySelector('.delete-check');
-  const deleteCheck = clone.getElementById('bank-delete');
+  const deleteCheck = clone.querySelector('#bank-delete');
   if (isEdit && deleteWrap && deleteCheck) {
     deleteWrap.style.display = 'block';
     deleteCheck.checked = false;
@@ -2295,9 +2228,9 @@ function showCardModal(card) {
   clone.querySelector('.modal-title').textContent = isEdit ? 'カード編集' : 'カード追加';
   clone.querySelector('#card-name').value = card?.name || '';
   clone.querySelector('#card-brand-select').value = card?.brand || '';
-  clone.querySelector('#card-closing').value = card?.closing_day || '';
-  clone.querySelector('#card-billing').value = card?.billing_day || '';
-  clone.querySelector('#card-limit').value = card?.credit_limit || '';
+  clone.querySelector('#card-closing').value = card?.closing_day ?? '';
+  clone.querySelector('#card-billing').value = card?.billing_day ?? '';
+  clone.querySelector('#card-limit').value = card?.credit_limit ?? '';
 
   const brandList = clone.querySelector('#brand-list');
   CARD_BRANDS.forEach((b) => {
@@ -2310,13 +2243,13 @@ function showCardModal(card) {
   bankAccounts.forEach((b) => {
     const opt = document.createElement('option');
     opt.value = b.id;
-    opt.textContent = b.name;
+    opt.textContent = b.name || '';
     if (card?.bank_account_id === b.id) opt.selected = true;
     selectBank.appendChild(opt);
   });
 
   const deleteWrap = clone.querySelector('.delete-check');
-  const deleteCheck = clone.getElementById('card-delete');
+  const deleteCheck = clone.querySelector('#card-delete');
   if (isEdit && deleteWrap && deleteCheck) {
     deleteWrap.style.display = 'block';
     deleteCheck.checked = false;
@@ -2402,7 +2335,7 @@ function showTransactionModal(tx) {
   const deleteCheck = clone.querySelector('#tx-delete');
 
   inputDate.value = tx?.used_date || getTodayString();
-  inputAmount.value = tx?.amount || '';
+  inputAmount.value = tx?.amount ?? '';
   inputShop.value = tx ? getShopName(tx) : '';
   inputCategory.value = tx ? getCategoryName(tx) : '';
   inputDetail.value = tx?.detail || '';
@@ -2417,7 +2350,7 @@ function showTransactionModal(tx) {
   cards.forEach((c) => {
     const opt = document.createElement('option');
     opt.value = c.id;
-    opt.textContent = c.name;
+    opt.textContent = c.name || '';
     if (tx?.card_id === c.id) opt.selected = true;
     selectCard.appendChild(opt);
   });
@@ -2431,15 +2364,16 @@ function showTransactionModal(tx) {
 
   if (selectCard && selectCard.parentNode) {
     selectCard.classList.add('hidden');
+    const initialCardId = tx?.card_id || cards[0]?.id || '';
+    selectCard.value = initialCardId;
     const cardPicker = createCardPicker({
       cardsList: cards,
-      value: tx?.card_id || cards[0]?.id || '',
+      value: initialCardId,
       onChange: (cardId) => {
         selectCard.value = cardId;
         updateBillingDate();
       },
     });
-    if (!selectCard.value && cards[0]) selectCard.value = cards[0].id;
     selectCard.parentNode.insertBefore(cardPicker.el, selectCard.nextSibling);
   }
 
@@ -2686,14 +2620,14 @@ function renderSearch() {
   const sortedResults = sortTransactions(getSearchResults(), searchState.sortKey, searchState.sortOrder);
   const clone = document.getElementById('tmpl-search').content.cloneNode(true);
 
-  const inputKeyword = clone.getElementById('search-keyword');
-  const selectCard = clone.getElementById('search-card');
-  const inputCategory = clone.getElementById('search-category');
-  const inputShop = clone.getElementById('search-shop');
-  const inputTranYM = clone.getElementById('search-tranyearmonth');
-  const inputYM = clone.getElementById('search-yearmonth');
-  const inputMin = clone.getElementById('search-amount-min');
-  const inputMax = clone.getElementById('search-amount-max');
+  const inputKeyword = clone.querySelector('#search-keyword');
+  const selectCard = clone.querySelector('#search-card');
+  const inputCategory = clone.querySelector('#search-category');
+  const inputShop = clone.querySelector('#search-shop');
+  const inputTranYM = clone.querySelector('#search-tranyearmonth');
+  const inputYM = clone.querySelector('#search-yearmonth');
+  const inputMin = clone.querySelector('#search-amount-min');
+  const inputMax = clone.querySelector('#search-amount-max');
 
   inputKeyword.value = searchState.keyword;
   inputCategory.value = searchState.category;
@@ -2706,7 +2640,7 @@ function renderSearch() {
   cards.forEach((c) => {
     const opt = document.createElement('option');
     opt.value = c.id;
-    opt.textContent = c.name;
+    opt.textContent = c.name || '';
     if (searchState.cardId === c.id) opt.selected = true;
     selectCard.appendChild(opt);
   });
@@ -2728,14 +2662,14 @@ function renderSearch() {
 
   setupSuggest({
     input: inputShop,
-    box: clone.getElementById('shop-suggest'),
+    box: clone.querySelector('#shop-suggest'),
     getMasters: () => shops,
     onInput: (v) => { searchState.shop = v; searchState.shopId = null; updateSearch(); },
     onSelect: (m) => { inputShop.value = m.name; searchState.shop = m.name; searchState.shopId = m.id; updateSearch(); },
   });
   setupSuggest({
     input: inputCategory,
-    box: clone.getElementById('category-suggest'),
+    box: clone.querySelector('#category-suggest'),
     getMasters: () => categories,
     onInput: (v) => { searchState.category = v; searchState.categoryId = null; updateSearch(); },
     onSelect: (m) => { inputCategory.value = m.name; searchState.category = m.name; searchState.categoryId = m.id; updateSearch(); },
@@ -2756,35 +2690,50 @@ function renderSearch() {
     renderPage();
   });
 
-const chipBar = document.createElement('div');
-  chipBar.className = 'chip-group';
+  const chipBar = document.createElement('div');
+  chipBar.className = 'search-chip-bar';
 
   const bmChip = createToggleChip({
     label: '🔖 ブクマのみ',
-    checked: searchState.onlyBookmarked,
+    checked: !!searchState.onlyBookmarked,
     onChange: (v) => {
       searchState.onlyBookmarked = v;
       updateSearch();
     },
   });
+
   const unconfChip = createToggleChip({
     label: '⏳ 未確定のみ',
-    checked: searchState.onlyUnconfirmed,
+    checked: !!searchState.onlyUnconfirmed,
     onChange: (v) => {
       searchState.onlyUnconfirmed = v;
       updateSearch();
     },
   });
+
   chipBar.append(bmChip.el, unconfChip.el);
+
+  const filterHost =
+    clearBtn?.parentElement ||
+    clone.querySelector('#search-filters, .search-filters, .search-bar');
 
   if (clearBtn && clearBtn.parentNode) {
     clearBtn.parentNode.insertBefore(chipBar, clearBtn.nextSibling);
+  } else if (filterHost) {
+    filterHost.appendChild(chipBar);
   }
 
-  const sortSelect = clone.getElementById('search-sort-key');
-  const sortBtn = clone.getElementById('search-sort-order-btn');
-  const sortIcon = clone.getElementById('search-sort-order-icon');
-  const sortText = clone.getElementById('search-sort-order-text');
+  const syncSearchChips = () => {
+    bmChip.setValue(!!searchState.onlyBookmarked);
+    unconfChip.setValue(!!searchState.onlyUnconfirmed);
+  };
+  syncSearchChips();
+  window.__syncSearchChips = syncSearchChips;
+
+  const sortSelect = clone.querySelector('#search-sort-key');
+  const sortBtn = clone.querySelector('#search-sort-order-btn');
+  const sortIcon = clone.querySelector('#search-sort-order-icon');
+  const sortText = clone.querySelector('#search-sort-order-text');
 
   sortSelect.value = searchState.sortKey;
   sortSelect.addEventListener('change', (e) => { searchState.sortKey = e.target.value; updateSearch(); });
@@ -2796,7 +2745,7 @@ const chipBar = document.createElement('div');
   });
 
   clone.querySelector('.search-count').textContent = `${sortedResults.length}件見つかりました`;
-  const resultsEl = clone.getElementById('search-results');
+  const resultsEl = clone.querySelector('#search-results');
   if (sortedResults.length === 0) {
     clone.querySelector('#search-results .no-data').style.display = 'block';
   } else {
@@ -2899,7 +2848,7 @@ async function showDeletedTab(tab) {
     const tmpl = document.getElementById('tmpl-deleted-card-item');
     data.forEach((card) => {
       const itemClone = tmpl.content.cloneNode(true);
-      itemClone.querySelector('.card-title').textContent = card.name;
+      itemClone.querySelector('.card-title').textContent = card.name || '';
       renderDetailRows(itemClone.querySelector('.deleted-detail'), card, DELETED_CARD_FIELDS);
       itemClone.querySelector('.btn-restore').addEventListener('click', () => restoreCard(card.id));
       itemClone.querySelector('.btn-perm-delete').addEventListener('click', () => permanentDeleteCard(card.id));
@@ -3051,7 +3000,7 @@ function renderMasters() {
     items.forEach((m) => {
       const el = tmplItem.content.cloneNode(true);
       const row = el.querySelector('.master-item');
-      el.querySelector('.master-name').textContent = m.name;
+      el.querySelector('.master-name').textContent = m.name || '';
 
       const kwEl = el.querySelector('.master-keywords');
       if (m.keywords) kwEl.textContent = m.keywords;
@@ -3090,12 +3039,12 @@ function showMasterModal(kind, m) {
       others.forEach((o) => {
         const opt = document.createElement('option');
         opt.value = o.id;
-        opt.textContent = o.name;
+        opt.textContent = o.name || '';
         mergeSelect.appendChild(opt);
       });
     }
     const deleteWrap = clone.querySelector('.delete-check');
-    const deleteCheck = clone.getElementById('master-delete');
+    const deleteCheck = clone.querySelector('#master-delete');
     if (deleteWrap && deleteCheck) {
       deleteWrap.style.display = 'block';
       deleteCheck.checked = !!m.is_deleted;
