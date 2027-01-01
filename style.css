@@ -278,7 +278,7 @@ body {
 /* FAB（追加ボタン） */
 .fab {
   position: fixed;
-  bottom: 84px;
+  bottom: 90px;
   right: 12px;
   width: 56px;
   height: 56px;
